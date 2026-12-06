@@ -76,14 +76,17 @@ async function runSystemSettingsTests(assert) {
     return this;
   };
 
+  // Quy chế ET-HR-2027 (06/12/2026): quy định đơn từ có `rev` — bản ghi đè cũ (không rev
+  // hoặc rev lệch) bị bỏ để client dùng mặc định mới; loại đơn lạ bị loại bỏ.
   const mockDbSetting = {
     key: 'global',
     work_start_time: '09:00',
     work_end_time: '18:30',
     request_guidelines: {
-      late: { desc: 'Sử dụng khi nhân sự đến sau giờ làm việc quy định (08:30)' },
-      early_leave: { desc: 'Sử dụng khi nhân sự rời công ty trước giờ kết thúc làm việc (17:30)' },
-      custom_type: { desc: 'Quy định riêng của công ty liên quan mốc 08:30 không được sửa' },
+      late: { desc: 'Quy định riêng của Admin cho đơn đi muộn', rev: 2 },
+      early_leave: { desc: 'Quy định riêng của Admin cho đơn về sớm' }, // thiếu rev -> bị bỏ
+      custom_type: { desc: 'Loại đơn không tồn tại -> bị loại bỏ', rev: 2 },
+      annual_leave: { desc: 'Phép 02 ngày/tháng (bản cũ)', rev: 1 }, // rev lệch -> bị bỏ
     },
     toObject() {
       return {
@@ -116,11 +119,16 @@ async function runSystemSettingsTests(assert) {
     await getSettings(mockReq, mockRes);
 
     assert(responseData !== null, 'TC-SET-04a: getSettings controller phải trả về dữ liệu JSON');
-    assert(responseData.request_guidelines.late.desc.includes('09:00'), 'TC-SET-04b: getSettings chuẩn hóa giờ đi muộn sang 09:00');
-    assert(responseData.request_guidelines.early_leave.desc.includes('18:30'), 'TC-SET-04c: getSettings chuẩn hóa giờ về sớm sang 18:30');
-    assert(responseData.request_guidelines.custom_type.desc.includes('08:30'), 'TC-SET-04d: getSettings bảo toàn nguyên vẹn hướng dẫn tùy biến của Admin');
-    assert(updateOneCallCount === 0, 'TC-SET-04e: getSettings cam kết 100% read-only, updateOne KHÔNG được gọi');
-    assert(saveCallCount === 0, 'TC-SET-04f: getSettings cam kết 100% read-only, save KHÔNG được gọi');
+    assert(responseData.request_guidelines.late.desc.includes('Quy định riêng của Admin cho đơn đi muộn'),
+      'TC-SET-04b: getSettings giữ nguyên quy định tùy biến của Admin khi rev khớp');
+    assert(responseData.request_guidelines.early_leave === undefined,
+      'TC-SET-04c: getSettings bỏ bản ghi đè thiếu rev để client dùng mặc định quy chế mới');
+    assert(responseData.request_guidelines.annual_leave === undefined,
+      'TC-SET-04d: getSettings bỏ bản ghi đè rev cũ (lệch registry)');
+    assert(responseData.request_guidelines.custom_type === undefined,
+      'TC-SET-04e: getSettings loại bỏ loại đơn không tồn tại trong registry');
+    assert(updateOneCallCount === 0, 'TC-SET-04f: getSettings cam kết 100% read-only, updateOne KHÔNG được gọi');
+    assert(saveCallCount === 0, 'TC-SET-04g: getSettings cam kết 100% read-only, save KHÔNG được gọi');
   } finally {
     SystemSetting.findOne = originalFindOne;
     SystemSetting.updateOne = originalUpdateOne;

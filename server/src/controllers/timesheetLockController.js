@@ -35,47 +35,13 @@ const SYMBOL_TO_STATUS_MAP = {
   'L': { total_hours: 8, work_units: 1.0, is_late: false, late_tier: 'on_time', check_in_type: 'office', status: 'holiday', notes: 'Nghỉ Lễ (L)' },
 };
 
-const HOLIDAY_WORK_MULTIPLIERS = new Set([1.5, 1.75, 2, 3]);
-const formatWorkUnitSymbol = workUnits => {
-  const normalized = Number(workUnits);
-  if (normalized === 1.5) return '1,5x';
-  if (normalized === 1.75) return '1,75x';
-  if (normalized === 2) return '2x';
-  if (normalized === 3) return '3x';
-  return null;
-};
-
-// Resolve structured attendance fields before falling back to legacy free-text notes.
-// This prevents stale notes (for example an old WFH reason) from overriding a later
-// Admin-approved status/work_units value.
-const resolveStructuredTimesheetSymbol = (attendance, isHoliday = false) => {
-  if (!attendance) return isHoliday ? 'L' : '';
-
-  const workUnits = Number(attendance.work_units);
-  const notes = String(attendance.notes || '').toUpperCase();
-  const hasRecordedWork = Boolean(attendance.check_in_time) || attendance.status === 'present';
-  const multiplierSymbol = HOLIDAY_WORK_MULTIPLIERS.has(workUnits)
-    ? formatWorkUnitSymbol(workUnits)
-    : null;
-
-  if (multiplierSymbol && (attendance.status !== 'holiday' || hasRecordedWork)) return multiplierSymbol;
-  if (attendance.status === 'holiday') return 'L';
-  if (attendance.status === 'leave') {
-    if (notes.includes('KHÔNG LƯƠNG') || notes.includes('(KL)') || notes.includes('[KL]')) return 'KL';
-    if (notes.includes('NGHỈ ỐM') || notes.includes('(O)') || notes.includes('[O]')) return 'O';
-    return 'P';
-  }
-  if (attendance.status === 'half_day' || workUnits === 0.5) return '0,5x';
-  if (attendance.check_in_type === 'client') return 'CT2';
-  if (attendance.check_in_type === 'site') return 'CT1';
-  if (attendance.check_in_type === 'wfh') return 'WFH';
-  // [NEW 20/10/2026] Công trừ động theo phút thiếu: 0.75 -> '0,75x'; 0.875 -> '0,875x'...
-  if (Number.isFinite(workUnits) && workUnits > 0 && workUnits < 1) {
-    return `${workUnits.toFixed(4).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',')}x`;
-  }
-  if (workUnits === 1) return 'x';
-  return null;
-};
+// Ký hiệu ngày công dùng chung (cùng nguồn với Xuất Excel & Chốt công T1–T5)
+const {
+  HOLIDAY_WORK_MULTIPLIERS,
+  formatWorkUnitSymbol,
+  resolveStructuredTimesheetSymbol,
+  resolveLegacyNotesSymbol,
+} = require('../utils/timesheetSymbol');
 
 // Helper kiểm tra topology MongoDB:
 // - ReplicaSet / Sharded / Production / Unknown: Bắt buộc ACID transaction (fail-closed nếu startSession lỗi)
@@ -216,6 +182,9 @@ const getFullMatrix = async (req, res) => {
       let annual_leave = 0;
       let sick_leave = 0;
       let unpaid_leave = 0;
+      let special_leave = 0;
+      let maternity_leave = 0;
+      let compensatory_leave = 0;
       let other_leave = 0;
       let total_ot_hours = 0;
       let late_count = 0;
@@ -274,14 +243,8 @@ const getFullMatrix = async (req, res) => {
           // Backward compatibility for legacy rows that encoded their category
           // only in notes. Structured status/work_units above always wins.
           if (symbol === null) {
-            if (notes.includes('CT2') || notes.includes('NƯỚC NGOÀI') || notes.includes('[CT2]')) symbol = 'CT2';
-            else if (notes.includes('CT1') || notes.includes('TRONG NƯỚC') || notes.includes('[CT1]')) symbol = 'CT1';
-            else if (notes.includes('NGHỈ ỐM') || notes.includes('(O)') || notes.includes('[O]')) symbol = 'O';
-            else if (notes.includes('NGHỈ PHÉP') || notes.includes('(P)') || notes.includes('[P]')) symbol = 'P';
-            else if (notes.includes('KHÔNG LƯƠNG') || notes.includes('(KL)') || notes.includes('[KL]')) symbol = 'KL';
-            else if (notes.includes('(K)') || notes.includes('KHÁC') || notes.includes('[K]')) symbol = 'K';
-            else if (notes.includes('NGHỈ LỄ') || notes.includes('(L)') || notes.includes('[L]')) symbol = 'L';
-            else if (notes.includes('WFH') || notes.includes('[WFH]')) symbol = 'WFH';
+            const legacySymbol = resolveLegacyNotesSymbol(att, notes);
+            if (legacySymbol) symbol = legacySymbol;
             else if (notes.includes('[0,75X]') || notes.includes('[0.75X]') || notes.includes('0,75X') || notes.includes('0.75X')) symbol = '0,75x';
             else if (notes.includes('[0,5X]') || notes.includes('[0.5X]') || notes.includes('0,5X') || notes.includes('0.5X')) symbol = '0,5x';
             else if (notes.includes('[X]') || att.total_hours >= 7.5) symbol = 'x';
@@ -296,6 +259,9 @@ const getFullMatrix = async (req, res) => {
           else if (symbol === 'P') annual_leave += 1;
           else if (symbol === 'O') sick_leave += 1;
           else if (symbol === 'KL') unpaid_leave += 1;
+          else if (symbol === 'VR') special_leave += 1;
+          else if (symbol === 'TS') maternity_leave += 1;
+          else if (symbol === 'NB') compensatory_leave += 1;
           else if (symbol === 'K') other_leave += 1;
           else if (['1,5x', '1,75x', '2x', '3x'].includes(symbol)) nlv_office += Number(att.work_units) || 0;
           else if (symbol === 'x') nlv_office += 1;
@@ -369,6 +335,9 @@ const getFullMatrix = async (req, res) => {
         annual_leave: parseFloat(annual_leave.toFixed(2)),
         sick_leave: parseFloat(sick_leave.toFixed(2)),
         unpaid_leave: parseFloat(unpaid_leave.toFixed(2)),
+        special_leave: parseFloat(special_leave.toFixed(2)),
+        maternity_leave: parseFloat(maternity_leave.toFixed(2)),
+        compensatory_leave: parseFloat(compensatory_leave.toFixed(2)),
         other_leave: parseFloat(other_leave.toFixed(2)),
         total_ot_hours: parseFloat(total_ot_hours.toFixed(1)),
         late_count: late_count,

@@ -94,6 +94,7 @@ const announcementRoutes  = require('./routes/announcement.routes');
 const expenseRoutes       = require('./routes/expense.routes');
 const ttsScheduleRoutes   = require('./routes/ttsSchedule.routes');
 const fundRoutes          = require('./routes/fund.routes');
+const payrollTimesheetRoutes = require('./routes/payrollTimesheet.routes');
 
 app.use('/api/auth',          authRoutes);
 app.use('/api/attendance',    attendanceRoutes);
@@ -115,6 +116,7 @@ app.use('/api/announcements', announcementRoutes);
 app.use('/api/expenses',      expenseRoutes);
 app.use('/api/tts-schedules', ttsScheduleRoutes);
 app.use('/api/funds',          fundRoutes);
+app.use('/api/payroll-timesheet', payrollTimesheetRoutes);
 
 const mongoose = require('mongoose');
 

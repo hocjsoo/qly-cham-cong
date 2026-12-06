@@ -12,6 +12,7 @@ import useAuthStore from '../stores/authStore';
 import HeaderActions from '../components/HeaderActions';
 import { downloadBlob } from '../utils/downloadBlob';
 import { PdfMatrixTemplate, PdfIndividualTemplate } from '../components/report/PdfExportTemplates';
+import PayrollTimesheetTab from '../components/report/PayrollTimesheetTab';
 import {
   getNextMatrixCoords,
   getNextMonthGridCoords,
@@ -111,7 +112,7 @@ export default function ReportPage() {
   const now = new Date();
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
-  const [tab, setTab] = useState('timesheet_lock'); // 'timesheet_lock' | 'individual_detail' | 'overview' | 'payroll' | 'ranking'
+  const [tab, setTab] = useState('timesheet_lock'); // 'timesheet_lock' | 'individual_detail' | 'overview' | 'payroll' | 'ranking' | 'payroll_timesheet'
 
   // Responsive View Mode: 'cards' (Mặc định trên mobile) hoặc 'table' (Bảng ngang 31 ngày)
   const [viewMode, setViewMode] = useState(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'));
@@ -517,6 +518,7 @@ export default function ReportPage() {
     loadTabControllerRef.current = controller;
 
     const currentSeq = ++requestSequenceRef.current;
+    if (tab === 'payroll_timesheet') return; // Component con tự tải dữ liệu
     setLoading(true);
     setLoadError(null);
 
@@ -587,6 +589,10 @@ export default function ReportPage() {
 
   useEffect(() => {
     // Chỉ Admin mới xem các tab 2-5; Leader & Employee chỉ xem tab timesheet_lock
+    if (tab === 'payroll_timesheet') {
+      // Tab này tự tải dữ liệu trong component con, không kích hoạt loadTab của trang
+      return;
+    }
     if (isAdmin || tab === 'timesheet_lock') {
       loadTab();
     }
@@ -902,6 +908,9 @@ export default function ReportPage() {
               </button>
               <button onClick={() => setTab('overview')} className={`chip${tab === 'overview' ? ' active' : ''}`}>
                 <BarChart3 size={13} /> Tổng quan
+              </button>
+              <button onClick={() => setTab('payroll_timesheet')} className={`chip${tab === 'payroll_timesheet' ? ' active' : ''}`}>
+                <FileSpreadsheet size={13} /> Chốt công T1–T5
               </button>
             </div>
           )}
@@ -1666,6 +1675,7 @@ export default function ReportPage() {
                             <span className="timesheet-legend__item is-holiday-work"><i />1,5x · 1,75x · 2x · 3x ngày lễ</span>
                             <span className="timesheet-legend__item is-blue"><i />CT1 · CT2 · WFH</span>
                             <span className="timesheet-legend__item is-purple"><i />P · O · KL · K</span>
+                            <span className="timesheet-legend__item is-holiday-work"><i />VR · TS · NB</span>
                             <span className="timesheet-legend__item is-red"><i />CN để trống</span>
                             <span className="timesheet-legend__item is-ot"><i />🔥 OT tăng ca</span>
                           </div>
@@ -1694,6 +1704,9 @@ export default function ReportPage() {
                               <th title="Nghỉ phép">P</th>
                               <th title="Nghỉ ốm">O</th>
                               <th title="Nghỉ không lương">KL</th>
+                              <th title="Nghỉ Hỷ/Tang/Việc riêng">VR</th>
+                              <th title="Thai sản/Khám thai/Dưỡng sức">TS</th>
+                              <th title="Đổi ca/Nghỉ bù">NB</th>
                               <th title="Nghỉ khác">K</th>
                               <th className="timesheet-eval-col-ot" title="Tổng số giờ tăng ca OT" style={{ borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.12)", color: "#6366f1", fontWeight: 800 }}>OT</th>
                             </>}
@@ -1762,6 +1775,9 @@ export default function ReportPage() {
                                 <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.annual_leave, '#8b5cf6')}</td>
                                 <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.sick_leave, '#ef4444')}</td>
                                 <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.unpaid_leave, '#64748b')}</td>
+                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.special_leave || 0, '#ec4899')}</td>
+                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.maternity_leave || 0, '#f472b6')}</td>
+                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.compensatory_leave || 0, '#14b8a6')}</td>
                                 <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.other_leave, '#94a3b8')}</td>
                                 <td style={{ padding: "4px 3px", borderLeft: "2px solid var(--border)", background: r.total_ot_hours > 0 ? "rgba(99, 102, 241, 0.1)" : "transparent" }}>
                                   {r.total_ot_hours > 0 ? (
@@ -1922,6 +1938,9 @@ export default function ReportPage() {
                               <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.annual_leave, 0), '#8b5cf6')}</td>
                               <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.sick_leave, 0), '#ef4444')}</td>
                               <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.unpaid_leave, 0), '#64748b')}</td>
+                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.special_leave || 0), 0), '#ec4899')}</td>
+                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.maternity_leave || 0), 0), '#f472b6')}</td>
+                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.compensatory_leave || 0), 0), '#14b8a6')}</td>
                               <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.other_leave, 0), '#94a3b8')}</td>
                               <td style={{ padding: "4px 3px", borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.09)", color: "#6366f1", fontWeight: 800 }}>
                                 {renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.total_ot_hours || 0), 0), "#6366f1")}
@@ -1941,6 +1960,11 @@ export default function ReportPage() {
               );
             })()}
           </div>
+        )}
+
+        {/* TAB: CHỐT CÔNG T1–T5 (Admin only) — component con tự tải dữ liệu */}
+        {tab === 'payroll_timesheet' && isAdmin && (
+          <PayrollTimesheetTab />
         )}
 
         {/* TAB 2: OVERVIEW */}

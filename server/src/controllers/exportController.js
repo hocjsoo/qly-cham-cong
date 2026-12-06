@@ -23,6 +23,9 @@ function getTimesheetSymbol(rec) {
   if (rec.status === 'leave') {
     if (notes.includes('KHÔNG LƯƠNG') || notes.includes('(KL)') || notes.includes('[KL]')) return 'KL';
     if (notes.includes('NGHỈ ỐM') || notes.includes('(O)') || notes.includes('[O]')) return 'O';
+    if (notes.includes('(VR)') || notes.includes('[VR]')) return 'VR';
+    if (notes.includes('(TS)') || notes.includes('[TS]')) return 'TS';
+    if (notes.includes('(NB)') || notes.includes('[NB]')) return 'NB';
     return 'P';
   }
   if (rec.check_in_type === 'client') return 'CT2';
@@ -30,6 +33,9 @@ function getTimesheetSymbol(rec) {
   if (rec.check_in_type === 'wfh') return 'WFH';
   if (notes.includes('CT2') || notes.includes('NƯỚC NGOÀI') || notes.includes('[CT2]')) return 'CT2';
   if (notes.includes('CT1') || notes.includes('TRONG NƯỚC') || notes.includes('[CT1]')) return 'CT1';
+  if (notes.includes('(VR)') || notes.includes('[VR]')) return 'VR';
+  if (notes.includes('(TS)') || notes.includes('[TS]')) return 'TS';
+  if (notes.includes('(NB)') || notes.includes('[NB]')) return 'NB';
   if (notes.includes('NGHỈ PHÉP') || notes.includes('(P)') || notes.includes('[P]')) return 'P';
   if (notes.includes('NGHỈ ỐM') || notes.includes('(O)') || notes.includes('[O]')) return 'O';
   if (notes.includes('KHÔNG LƯƠNG') || notes.includes('(KL)') || notes.includes('[KL]')) return 'KL';
@@ -76,6 +82,9 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       annualLeave: 0,
       sickLeave: 0,
       unpaidLeave: 0,
+      specialLeave: 0,
+      maternityLeave: 0,
+      compensatoryLeave: 0,
       otherLeave: 0,
     };
     const daySymbols = {};
@@ -91,6 +100,9 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       else if (symbol === 'P') totals.annualLeave += 1;
       else if (symbol === 'O') totals.sickLeave += 1;
       else if (symbol === 'KL') totals.unpaidLeave += 1;
+      else if (symbol === 'VR') totals.specialLeave += 1;
+      else if (symbol === 'TS') totals.maternityLeave += 1;
+      else if (symbol === 'NB') totals.compensatoryLeave += 1;
       else if (symbol === 'K') totals.otherLeave += 1;
       else if (symbol === 'x') totals.office += 1;
       // Ký hiệu công trừ động (0,75x / 0,875x / 0,9375x...): quy về số công thật từ work_units
@@ -113,6 +125,9 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       'Nghỉ phép': Number(totals.annualLeave.toFixed(2)),
       'Nghỉ ốm': Number(totals.sickLeave.toFixed(2)),
       'Nghỉ không lương': Number(totals.unpaidLeave.toFixed(2)),
+      'Nghỉ riêng (VR)': Number(totals.specialLeave.toFixed(2)),
+      'Thai sản (TS)': Number(totals.maternityLeave.toFixed(2)),
+      'Đổi ca/Nghỉ bù (NB)': Number(totals.compensatoryLeave.toFixed(2)),
       Khác: Number(totals.otherLeave.toFixed(2)),
       'Muộn (lượt)': records.filter(record => record.is_late).length,
       'Sớm (lượt)': records.filter(record => record.is_early_leave).length,
@@ -128,7 +143,8 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
   };
   const numericKeys = [
     'NLV tại VP', 'CT Trong nước', 'CT Nước ngoài', 'Work from home',
-    'Nghỉ phép', 'Nghỉ ốm', 'Nghỉ không lương', 'Khác',
+    'Nghỉ phép', 'Nghỉ ốm', 'Nghỉ không lương',
+    'Nghỉ riêng (VR)', 'Thai sản (TS)', 'Đổi ca/Nghỉ bù (NB)', 'Khác',
     'Muộn (lượt)', 'Sớm (lượt)', 'Tổng giờ OT',
   ];
   numericKeys.forEach(key => {

@@ -10,28 +10,22 @@ const { calculateOT, calculateAttendanceMetrics, calculateWorkedWorkUnits, norma
 const { logAction } = require('../utils/auditLogger');
 const { deductLeaveOnApproval, revertLeaveOnUndo } = require('./leaveBalanceController');
 const {
+  REQUEST_TYPES,
+  REQUEST_TYPE_KEYS,
+  EXPLANATION_TYPES,
+  countWorkingDays,
+} = require('../utils/requestTypes');
+const {
   isLeaderRole,
   getDepartmentIds,
   buildLeaderUserScope,
   canManageUserId,
 } = require('../utils/roleScope');
 
-const VALID_TYPES = ['late', 'early_leave', 'forgot_checkout', 'overtime', 'business_trip', 'foreign_trip', 'wfh', 'sick_leave', 'annual_leave', 'unpaid_leave', 'vehicle_update', 'other'];
+// Danh mục loại đơn chuẩn ở utils/requestTypes.js (16 loại)
+const VALID_TYPES = REQUEST_TYPE_KEYS;
 
-const TYPE_LABELS = {
-  late: 'Đi muộn',
-  early_leave: 'Về sớm',
-  forgot_checkout: '🚪 Bổ sung giờ checkout',
-  overtime: 'Tăng ca (OT)',
-  business_trip: 'CT Trong nước (CT1)',
-  foreign_trip: 'CT Nước ngoài (CT2)',
-  wfh: 'Work from home (WFH)',
-  annual_leave: 'Nghỉ phép (P)',
-  sick_leave: 'Nghỉ ốm (O)',
-  unpaid_leave: 'Nghỉ không lương (KL)',
-  vehicle_update: '🛵 Đổi thông tin gửi xe',
-  other: 'Khác (K)',
-};
+const TYPE_LABELS = Object.fromEntries(REQUEST_TYPE_KEYS.map(key => [key, REQUEST_TYPES[key].label]));
 
 const getRequestPagination = query => {
   const enabled = query?.page !== undefined || query?.limit !== undefined;
@@ -42,15 +36,50 @@ const getRequestPagination = query => {
 
 const escapeRegex = value => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
+// Cờ cảnh báo thời hạn theo Quy chế ET-HR-2027 — chỉ để nhắc, không chặn duyệt
+// (Đ.6: giải trình trong 07 ngày kể từ ngày phát sinh, hoặc đến hết tháng — tùy hạn nào tới trước)
+const getVnToday = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+
+const addDaysStr = (dateStr, days) => {
+  const d = new Date(dateStr + 'T00:00:00+07:00');
+  d.setDate(d.getDate() + days);
+  return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+};
+
+const buildRequestDeadlineFlags = request => {
+  const type = request?.type;
+  const startDate = request?.start_date;
+  const flags = { out_of_explanation_window: false, late_notice: false };
+  if (!startDate) return flags;
+
+  const today = getVnToday();
+  const currentMonth = today.slice(0, 7);
+  // Đ.6: quá 07 ngày so với hôm nay, hoặc khác tháng hiện tại → quá hạn giải trình
+  if (EXPLANATION_TYPES.includes(type)) {
+    flags.out_of_explanation_window = startDate < addDaysStr(today, -7) || startDate.slice(0, 7) !== currentMonth;
+  }
+  // Đ.8: nghỉ có kế hoạch phải báo trước ít nhất 02 ngày
+  if (type === 'annual_leave' || type === 'unpaid_leave') {
+    flags.late_notice = startDate < addDaysStr(today, 2);
+  }
+  return flags;
+};
+
 const toRequestListItem = (request, fallbackUser = {}, { includeHeavyFields = false } = {}) => {
   const obj = request?.toObject ? request.toObject() : request;
   const hasAttachment = Boolean(obj?.attachment_url);
   const { attachment_url: _attachmentUrl, snapshot_before: _snapshotBefore, ...safeObj } = obj || {};
+  const deadlineFlags = buildRequestDeadlineFlags(obj);
+  const reasonCategoryMeta = obj?.reason_category
+    ? (REQUEST_TYPES[obj?.type]?.reasonCategories || {})[obj.reason_category]
+    : null;
   return {
     ...safeObj,
     ...(includeHeavyFields ? { attachment_url: obj?.attachment_url, snapshot_before: obj?.snapshot_before } : {}),
     id: obj?._id,
     has_attachment: hasAttachment,
+    reason_category_label: reasonCategoryMeta?.label || null,
+    ...deadlineFlags,
     user_name: obj?.user_id?.full_name || fallbackUser.full_name || 'Nhân viên',
     user_avatar: obj?.user_id?.avatar_url || fallbackUser.avatar_url,
     user_code: obj?.user_id?.employee_code || fallbackUser.employee_code || 'NV',
@@ -129,7 +158,7 @@ const getMyRequests = async (req, res) => {
 // POST /api/requests
 const createRequest = async (req, res) => {
   try {
-    const { type, start_date, end_date, start_time, end_time, reason, project_id, project_name, attachment_url, proposed_parking_location, proposed_vehicle_info } = req.body;
+    const { type, start_date, end_date, start_time, end_time, reason, reason_category, project_id, project_name, attachment_url, proposed_parking_location, proposed_vehicle_info } = req.body;
     const userId = req.user._id;
 
     const isVehicleUpdate = type === 'vehicle_update';
@@ -147,6 +176,31 @@ const createRequest = async (req, res) => {
 
     if (finalReason.length < 3) {
       return res.status(400).json({ error: 'Lý do giải trình quá ngắn.' });
+    }
+
+    // Đơn VR/TS: bắt buộc chọn lý do cụ thể (Quy chế Đ.10)
+    const typeMeta = REQUEST_TYPES[type];
+    const reasonCategories = typeMeta?.reasonCategories || null;
+    let finalReasonCategory = null;
+    if (reasonCategories) {
+      if (!reason_category || !Object.prototype.hasOwnProperty.call(reasonCategories, reason_category)) {
+        return res.status(400).json({ error: `Vui lòng chọn lý do cụ thể cho đơn "${typeMeta.label}".` });
+      }
+      finalReasonCategory = reason_category;
+    }
+
+    // Đơn ca đêm: bắt buộc có giờ bắt đầu & kết thúc (khung 22:00–06:00, có thể qua đêm)
+    if (type === 'night_shift') {
+      if (!start_time || !end_time) {
+        return res.status(400).json({ error: 'Đơn đăng ký ca đêm cần nhập giờ bắt đầu và giờ kết thúc (VD: 22:00 – 06:00).' });
+      }
+      const timePattern = /^([01]\d|2[0-3]):[0-5]\d$/;
+      if (!timePattern.test(start_time) || !timePattern.test(end_time)) {
+        return res.status(400).json({ error: 'Định dạng giờ không hợp lệ (HH:mm).' });
+      }
+      if (end_date && end_date <= start_date && end_time >= start_time) {
+        return res.status(400).json({ error: 'Ca đêm phải kết thúc sau giờ bắt đầu (giờ kết thúc nhỏ hơn giờ bắt đầu = qua đêm).' });
+      }
     }
 
     // [P1] Cưỡng chế end_date cho đơn forgot_checkout: Nếu truyền ngày hôm sau (+1 ngày) thì nhận, ngược lại cưỡng chế về start_date
@@ -249,6 +303,7 @@ const createRequest = async (req, res) => {
       end_date: finalEndDate,
       start_time: start_time || null,
       end_time: end_time || null,
+      reason_category: finalReasonCategory,
       proposed_parking_location: proposed_parking_location || null,
       proposed_vehicle_info: proposed_vehicle_info || null,
       project_id: project_id || null,
@@ -256,6 +311,16 @@ const createRequest = async (req, res) => {
       reason: finalReason,
       attachment_url: attachment_url || null,
     });
+
+    // Cảnh báo nghiệp vụ (không chặn): nghỉ riêng vượt định mức theo Quy chế Đ.10
+    const warnings = [];
+    if (reasonCategories && finalReasonCategory) {
+      const entitlement = Number(reasonCategories[finalReasonCategory].days) || 0;
+      const requestedDays = countWorkingDays(start_date, finalEndDate);
+      if (entitlement > 0 && requestedDays > entitlement) {
+        warnings.push(`Đơn ${typeMeta.label} (${reasonCategories[finalReasonCategory].label}) xin ${requestedDays} ngày làm việc, vượt định mức ${entitlement} ngày theo Quy chế. Cần QL/GĐ xác nhận.`);
+      }
+    }
 
     // Gửi thông báo đến Admin và Leader (ngoại trừ forgot_checkout chỉ gửi Admin)
     const employeeDepartmentIds = getDepartmentIds(req.user);
@@ -309,6 +374,7 @@ const createRequest = async (req, res) => {
     res.status(201).json({
       message: `Gửi đơn "${TYPE_LABELS[type]}" thành công! Đang chờ duyệt.`,
       request,
+      ...(warnings.length > 0 ? { warnings } : {}),
     });
   } catch (error) {
     console.error('CreateRequest error:', error);
@@ -616,6 +682,7 @@ const approveRequest = async (req, res) => {
         : null;
 
       // Trừ ngày phép nếu là đơn nghỉ phép năm hoặc nghỉ ốm [P1 - Throw on error]
+      // VR/TS/NB là nghỉ hưởng lương nhưng KHÔNG trừ quỹ phép (Quy chế Đ.7, Đ.10)
       if (['annual_leave', 'sick_leave'].includes(request.type)) {
         await deductLeaveOnApproval(request.user_id, request.type, request.start_date, request.end_date, activeSession);
       }
@@ -768,6 +835,22 @@ const approveRequest = async (req, res) => {
             att.late_tier = 'on_time';
             att.notes = `Đã duyệt nghỉ phép (${TYPE_LABELS[request.type] || request.type}: ${request.reason})`;
             await att.save(activeSession ? { session: activeSession } : undefined);
+          } else if (['special_leave', 'maternity_leave', 'compensatory_leave'].includes(request.type)) {
+            // Ký hiệu VR/TS/NB trong notes là khóa nhận diện của timesheetSymbol.js — không đổi chuỗi
+            const noteBytype = {
+              special_leave: 'Nghỉ Hỷ/Tang/Việc riêng (VR)',
+              maternity_leave: 'Thai sản/Khám thai/Dưỡng sức (TS)',
+              compensatory_leave: 'Đổi ca/Nghỉ bù (NB)',
+            };
+            att.status = 'leave';
+            att.work_units = 1.0;
+            att.total_hours = 8.5;
+            att.is_late = false;
+            att.late_minutes = 0;
+            att.late_tier = 'on_time';
+            att.check_in_type = 'office';
+            att.notes = noteBytype[request.type];
+            await att.save(activeSession ? { session: activeSession } : undefined);
           } else if (request.type === 'unpaid_leave') {
             att.status = 'leave';
             att.work_units = 0.0;
@@ -801,6 +884,28 @@ const approveRequest = async (req, res) => {
               late_minutes: 0,
               late_tier: 'on_time',
               notes: `Được duyệt đơn: ${TYPE_LABELS[request.type] || request.type} (${request.reason})`,
+            };
+            await Attendance.create(
+              activeSession ? [createData] : createData,
+              activeSession ? { session: activeSession } : undefined
+            );
+          } else if (['special_leave', 'maternity_leave', 'compensatory_leave'].includes(request.type)) {
+            const noteBytype = {
+              special_leave: 'Nghỉ Hỷ/Tang/Việc riêng (VR)',
+              maternity_leave: 'Thai sản/Khám thai/Dưỡng sức (TS)',
+              compensatory_leave: 'Đổi ca/Nghỉ bù (NB)',
+            };
+            const createData = {
+              user_id: request.user_id,
+              date: d,
+              check_in_type: 'office',
+              status: 'leave',
+              total_hours: 8.5,
+              work_units: 1.0,
+              is_late: false,
+              late_minutes: 0,
+              late_tier: 'on_time',
+              notes: noteBytype[request.type],
             };
             await Attendance.create(
               activeSession ? [createData] : createData,

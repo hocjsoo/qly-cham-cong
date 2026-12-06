@@ -54,96 +54,156 @@ function ConfirmDialog({ title, message, confirmLabel = 'Xác nhận', danger = 
   );
 }
 
+// Nhóm đơn từ theo Quy chế ET-HR-2027 (3 nhóm của khách + nhóm phụ "Khác")
+const REQUEST_GROUPS = [
+  { key: 'leave', label: 'Nghỉ phép & Chế độ' },
+  { key: 'work', label: 'Công tác, WFH & Thay đổi lịch' },
+  { key: 'attendance', label: 'Giải trình & Chấm công' },
+  { key: 'other', label: 'Khác' },
+];
+
+// rev 2 = đồng bộ Quy chế ET-HR-2027 (06/12/2026). Bản ghi đè trong settings chỉ
+// được merge khi rev khớp DEFAULT (phòng store cũ trên production).
 const DEFAULT_REQUEST_GUIDELINES = {
   annual_leave: {
     label: "🏖️ Nghỉ phép năm (P)",
-    desc: "01 Ngày/tháng; nghỉ phép có hưởng lương",
-    timing: "Trước ít nhất 03 ngày làm việc / Lý do phù hợp",
-    requirement: "Admin trực tiếp/Zalo sau khi gửi đơn để xác nhận và bàn giao công việc",
-    impact: "Trừ vào quỹ phép năm & tính đủ 1.0 công hưởng lương",
+    desc: "01 ngày/tháng (trong quỹ phép luật định); nghỉ có hưởng nguyên lương",
+    timing: "Đăng ký trước ít nhất 02 ngày / Lý do phù hợp",
+    requirement: "Báo QL hoặc nộp đơn trên ET Office Portal; bàn giao công việc liên quan",
+    impact: "Trừ quỹ phép năm & tính đủ 1.0 công hưởng lương",
     color: "var(--green)",
     bg: "var(--green-soft)",
+    rev: 2,
   },
   sick_leave: {
     label: "🏥 Nghỉ ốm (O)",
-    desc: "Sử dụng khi ốm, sức khỏe không đảm bảo để làm việc",
-    timing: "Nộp ngay khi phát sinh hoặc bổ sung khi có thể",
-    requirement: "Thông báo quản lý xác nhận tình trạng nghỉ",
-    impact: "Trừ vào quỹ ngày nghỉ ốm & hưởng chế độ trợ cấp nghỉ ốm",
+    desc: "Sử dụng khi ốm, sức khỏe không đảm bảo làm việc",
+    timing: "Báo Quản lý sớm nhất có thể; nộp đơn/bổ sung khi có thể",
+    requirement: "Bổ sung hồ sơ y tế nếu có để hưởng chế độ (BHXH)",
+    impact: "Hưởng lương theo chính sách hỗ trợ ET khi QL xác nhận (1.0 công/ngày)",
     color: "var(--yellow)",
     bg: "var(--yellow-soft)",
+    rev: 2,
   },
   unpaid_leave: {
     label: "⚪ Nghỉ không lương (KL)",
-    desc: "Sử dụng khi nghỉ việc cá nhân nhưng không hưởng lương, không thuộc phép",
-    timing: "Trước ít nhất 03 ngày làm việc / Lý do phù hợp",
+    desc: "Nghỉ việc cá nhân không hưởng lương, không thuộc phép",
+    timing: "Đăng ký trước ít nhất 02 ngày / Lý do phù hợp",
     requirement: "Bàn giao công việc cho người trực thay",
-    impact: "Tính 0.0 công và không tính lương cho ngày nghỉ (KL)",
+    impact: "Tính 0.0 công, không trừ quỹ phép",
     color: "var(--text-muted)",
     bg: "var(--bg-raised)",
+    rev: 2,
+  },
+  special_leave: {
+    label: "💌 Nghỉ Hỷ/Tang/Việc riêng (VR)",
+    desc: "Bản thân kết hôn 03 ngày; con kết hôn 01 ngày; tang lễ 03 ngày (cha/mẹ, vợ/chồng, con)",
+    timing: "Báo Quản lý sớm nhất có thể; nộp đơn trước khi nghỉ (tang: báo ngay)",
+    requirement: "Chọn đúng lý do và bổ sung giấy tờ liên quan nếu có",
+    impact: "Hưởng lương đủ công trong định mức, không trừ quỹ phép năm",
+    color: "var(--primary)",
+    bg: "var(--primary-soft)",
+    rev: 2,
+  },
+  maternity_leave: {
+    label: "🤰 Thai sản/Khám thai/Dưỡng sức (TS)",
+    desc: "Thai sản, chăm con, khám thai, dưỡng sức theo chế độ BHXH",
+    timing: "Đăng ký trước theo lịch (khám thai, sinh); bổ sung hồ sơ sau",
+    requirement: "Bổ sung hồ sơ liên quan (giấy khám, giấy sinh con…) cho kế toán",
+    impact: "Theo chế độ BHXH; không trừ quỹ phép năm",
+    color: "#8b5cf6",
+    bg: "rgba(139, 92, 246, 0.12)",
+    rev: 2,
   },
   business_trip: {
     label: "💼 CT trong nước (CT1)",
-    desc: "Đi công tác trong nước ngoại thành theo yêu cầu của công việc/dự án",
+    desc: "Công tác trong nước, ngoài nội thành Hà Nội",
     timing: "Trước ít nhất 01 ngày làm việc",
     requirement: "Ghi rõ dự án và bàn giao công việc tại văn phòng",
-    impact: "Xác nhận công tác ngoại thành & tính đủ 1.0 công / ngày",
+    impact: "Phụ cấp tối thiểu 200.000đ/ngày; tính đủ 1.0 công/ngày",
     color: "var(--primary)",
     bg: "var(--primary-soft)",
+    rev: 2,
   },
   foreign_trip: {
     label: "✈️ CT nước ngoài (CT2)",
-    desc: "Đi công tác nước ngoài theo yêu cầu dự án",
+    desc: "Công tác nước ngoài theo yêu cầu dự án",
     timing: "Trước ít nhất 01 ngày làm việc",
     requirement: "Báo cáo lịch trình chi tiết và liên lạc với PM",
-    impact: "Xác nhận công tác quốc tế & tính công tác đặc biệt",
+    impact: "Phụ cấp tối thiểu 500.000đ/ngày; không tính trùng CT1 cùng ngày",
     color: "#8b5cf6",
     bg: "rgba(139, 92, 246, 0.12)",
+    rev: 2,
   },
   wfh: {
     label: "🏠 Work from home (WFH)",
     desc: "Làm việc tại nhà theo kế hoạch hoặc lý do đặc biệt",
-    timing: "Trước ngày làm việc phát sinh",
+    timing: "Đăng ký trước ngày làm việc phát sinh",
     requirement: "Báo cáo công việc và tiến độ hàng ngày cho Quản lý",
-    impact: "Xác nhận làm việc tại nhà & tính đủ 1.0 công",
+    impact: "Mặc định 0.5 công/ngày; bất khả kháng được duyệt = 1.0 công; không tính OT/ca đêm",
     color: "var(--blue)",
     bg: "var(--blue-soft)",
+    rev: 2,
+  },
+  compensatory_leave: {
+    label: "🔁 Đổi ca/Nghỉ bù (NB)",
+    desc: "Áp dụng khi đã làm ca đêm (22h–06h), ngày nghỉ/Lễ và cần đổi giờ hoặc nghỉ bù",
+    timing: "Cần Quản lý duyệt trước (trước ngày đổi ca/nghỉ bù)",
+    requirement: "Ghi rõ ngày làm ca đêm/lễ đã làm và lịch làm bù",
+    impact: "Được duyệt: tính đủ 1.0 công, không trừ phép năm; không tự động đi muộn/nghỉ sáng hôm sau",
+    color: "var(--green)",
+    bg: "var(--green-soft)",
+    rev: 2,
   },
   late: {
-    label: "⏰ Giải trình đi muộn",
-    desc: "Nhân sự đến sau giờ làm việc quy định (sau 09:00)",
-    timing: "Nộp trong ngày phát sinh",
-    requirement: "Ghi rõ lý do đi muộn và thời gian đến văn phòng",
-    impact: "Gỡ phạt muộn & khôi phục đủ công sau khi quản lý duyệt",
+    label: "⏰ GT · Đi muộn",
+    desc: "Đến sau giờ làm việc quy định (sau 09:00)",
+    timing: "Trong 07 ngày kể từ ngày phát sinh hoặc đến hết tháng (tùy hạn nào tới trước)",
+    requirement: "Ghi rõ lý do và thời gian đến",
+    impact: "Sau khi QL duyệt: ghi nhận đúng giờ làm việc thực tế trong ngày",
     color: "var(--yellow)",
     bg: "var(--yellow-soft)",
+    rev: 2,
   },
   early_leave: {
-    label: "🏃 Giải trình về sớm",
-    desc: "Nhân sự rời công ty trước giờ kết thúc ca (trước 18:30)",
-    timing: "Nộp trước thời điểm về sớm / Trường hợp đột xuất báo cáo sau",
+    label: "🏃 GT · Về sớm",
+    desc: "Rời công ty trước giờ kết thúc ca (trước 18:30)",
+    timing: "Trong 07 ngày kể từ ngày phát sinh hoặc đến hết tháng (tùy hạn nào tới trước)",
     requirement: "Ghi rõ lý do và bàn giao công việc còn dở",
-    impact: "Ghi nhận về sớm hợp lệ sau khi được phê duyệt",
+    impact: "Sau khi QL duyệt: ghi nhận về sớm hợp lệ",
     color: "var(--yellow)",
     bg: "var(--yellow-soft)",
+    rev: 2,
   },
   forgot_checkout: {
-    label: "🚪 Bổ sung giờ checkout",
-    desc: "Sử dụng khi đã check-in nhưng quên bấm checkout lúc ra về",
-    timing: "Nộp trong vòng 24h - 48h sau ca làm việc",
+    label: "🚪 GT · Bổ sung giờ ra",
+    desc: "Đã check-in nhưng quên check-out lúc ra về",
+    timing: "Trong 07 ngày kể từ ngày phát sinh hoặc đến hết tháng (tùy hạn nào tới trước)",
     requirement: "Nhập chính xác giờ ra thực tế đề xuất & lý do",
-    impact: "Cập nhật giờ ra, tính lại tổng giờ làm việc và OT/Về sớm",
+    impact: "Cập nhật giờ ra, tính lại giờ công; thiếu một lượt chấm công tạm ghi nhận 0,5 ngày công (04 giờ)",
     color: "var(--yellow)",
     bg: "var(--yellow-soft)",
+    rev: 2,
   },
   overtime: {
-    label: "⏱️ Tăng ca (OT)",
-    desc: "Làm việc ngoài giờ theo yêu cầu dự án hoặc được phê duyệt",
-    timing: "Nộp trước khi thực hiện hoặc trong ca làm thêm",
-    requirement: "Ghi rõ dự án, nội dung công việc và số giờ làm thêm",
-    impact: "Ghi nhận số giờ OT vào Báo cáo & Bảng lương",
+    label: "⏱️ Đăng ký tăng ca (OT)",
+    desc: "Làm thêm giờ ngoài giờ chuẩn theo yêu cầu dự án và được duyệt",
+    timing: "Đăng ký trước hoặc trong ca làm thêm; QL xác nhận thời gian thực tế",
+    requirement: "Ghi rõ dự án, nội dung công việc; khung 19h00–21h00 (02 giờ = 0,25 công)",
+    impact: "Ghi nhận giờ OT (T2) sau khi QL xác nhận; sau 21h00 cần GĐ duyệt bổ sung; không tự tính OT khi checkout muộn",
     color: "var(--primary)",
     bg: "var(--primary-soft)",
+    rev: 2,
+  },
+  night_shift: {
+    label: "🌙 Đăng ký ca đêm (Đ)",
+    desc: "Đăng ký làm việc ban đêm, khung 22h00–06h00 sáng hôm sau",
+    timing: "Đăng ký trước khi làm ca; QL phê duyệt/đề xuất",
+    requirement: "Ghi rõ dự án, ngày làm ca và giờ dự kiến",
+    impact: "Sau khi duyệt: ghi nhận giờ ban đêm (T4) khi QL xác nhận; không mặc định nghỉ hoặc đi muộn sáng hôm sau (cần đơn Đổi ca/Nghỉ bù)",
+    color: "#6366f1",
+    bg: "rgba(99, 102, 241, 0.12)",
+    rev: 2,
   },
   vehicle_update: {
     label: "🛵 Đổi thông tin gửi xe",
@@ -153,6 +213,7 @@ const DEFAULT_REQUEST_GUIDELINES = {
     impact: "Tự động cập nhật biển số & vị trí gửi xe vào hồ sơ cá nhân",
     color: "var(--primary)",
     bg: "var(--primary-soft)",
+    rev: 2,
   },
   other: {
     label: "📌 Khác (K)",
@@ -162,23 +223,50 @@ const DEFAULT_REQUEST_GUIDELINES = {
     impact: "Lưu nhật ký giải trình & gửi thông báo đến quản lý",
     color: "var(--text-secondary)",
     bg: "var(--bg-raised)",
+    rev: 2,
   },
 };
 
 const TYPE_CONFIG = {
-  annual_leave:   { label: '🏖️ Nghỉ phép năm (P)',     color: 'var(--green)', bg: 'var(--green-soft)' },
-  sick_leave:     { label: '🏥 Nghỉ ốm (O)',            color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
-  unpaid_leave:   { label: '⚪ Nghỉ không lương (KL)',   color: 'var(--text-muted)', bg: 'var(--bg-raised)' },
-  business_trip:  { label: '💼 CT Trong nước (CT1)',    color: 'var(--primary)', bg: 'var(--primary-soft)' },
-  foreign_trip:   { label: '✈️ CT Nước ngoài (CT2)',   color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.12)' },
-  wfh:            { label: '🏠 Work from home (WFH)',   color: 'var(--blue)', bg: 'var(--blue-soft)' },
-  late:           { label: '⏰ Giải trình đi muộn',     color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
-  early_leave:    { label: '🏃 Giải trình về sớm',     color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
-  forgot_checkout:{ label: '🚪 Bổ sung giờ checkout',   color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
-  overtime:       { label: '⏱️ Tăng ca (OT)',           color: 'var(--primary)', bg: 'var(--primary-soft)' },
-  vehicle_update: { label: '🛵 Đổi thông tin gửi xe',  color: 'var(--primary)', bg: 'var(--primary-soft)' },
-  other:          { label: '📌 Khác (K)',               color: 'var(--text-secondary)', bg: 'var(--bg-raised)' },
+  annual_leave:        { label: '🏖️ Nghỉ phép năm (P)',              group: 'leave', rev: 2, color: 'var(--green)', bg: 'var(--green-soft)' },
+  sick_leave:          { label: '🏥 Nghỉ ốm (O)',                     group: 'leave', rev: 2, color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
+  unpaid_leave:        { label: '⚪ Nghỉ không lương (KL)',           group: 'leave', rev: 2, color: 'var(--text-muted)', bg: 'var(--bg-raised)' },
+  special_leave:       { label: '💌 Nghỉ Hỷ/Tang/Việc riêng (VR)',    group: 'leave', rev: 2, color: 'var(--primary)', bg: 'var(--primary-soft)' },
+  maternity_leave:     { label: '🤰 Thai sản/Khám thai/Dưỡng sức (TS)', group: 'leave', rev: 2, color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.12)' },
+  business_trip:       { label: '💼 CT trong nước (CT1)',            group: 'work', rev: 2, color: 'var(--primary)', bg: 'var(--primary-soft)' },
+  foreign_trip:        { label: '✈️ CT nước ngoài (CT2)',           group: 'work', rev: 2, color: '#8b5cf6', bg: 'rgba(139, 92, 246, 0.12)' },
+  wfh:                 { label: '🏠 Work from home (WFH)',           group: 'work', rev: 2, color: 'var(--blue)', bg: 'var(--blue-soft)' },
+  compensatory_leave:  { label: '🔁 Đổi ca/Nghỉ bù (NB)',            group: 'work', rev: 2, color: 'var(--green)', bg: 'var(--green-soft)' },
+  late:                { label: '⏰ GT · Đi muộn',                   group: 'attendance', rev: 2, color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
+  early_leave:         { label: '🏃 GT · Về sớm',                    group: 'attendance', rev: 2, color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
+  forgot_checkout:     { label: '🚪 GT · Bổ sung giờ ra',            group: 'attendance', rev: 2, color: 'var(--yellow)', bg: 'var(--yellow-soft)' },
+  overtime:            { label: '⏱️ Đăng ký tăng ca (OT)',           group: 'attendance', rev: 2, color: 'var(--primary)', bg: 'var(--primary-soft)' },
+  night_shift:         { label: '🌙 Đăng ký ca đêm (Đ)',             group: 'attendance', rev: 2, color: '#6366f1', bg: 'rgba(99, 102, 241, 0.12)' },
+  vehicle_update:      { label: '🛵 Đổi thông tin gửi xe',           group: 'other', rev: 2, color: 'var(--primary)', bg: 'var(--primary-soft)' },
+  other:               { label: '📌 Khác (K)',                       group: 'other', rev: 2, color: 'var(--text-secondary)', bg: 'var(--bg-raised)' },
 };
+
+// Lý do cụ thể (reason_category) — mirror registry server (utils/requestTypes.js)
+const REASON_CATEGORIES = {
+  special_leave: [
+    { key: 'marriage_self', label: 'Bản thân kết hôn — 03 ngày' },
+    { key: 'marriage_child', label: 'Con kết hôn — 01 ngày' },
+    { key: 'funeral', label: 'Tang lễ — 03 ngày' },
+  ],
+  maternity_leave: [
+    { key: 'maternity', label: 'Thai sản' },
+    { key: 'prenatal_check', label: 'Khám thai' },
+    { key: 'recuperation', label: 'Dưỡng sức' },
+  ],
+};
+
+// 3 type giải trình công ở DB, gộp 1 thẻ trên UI
+const GT_CASES = [
+  { key: 'late', label: 'Đi muộn (sau 09:00)' },
+  { key: 'early_leave', label: 'Về sớm (trước 18:30)' },
+  { key: 'forgot_checkout', label: 'Bổ sung giờ ra' },
+];
+const EXPLANATION_TYPES = GT_CASES.map(c => c.key);
 
 const STATUS_CONFIG = {
   pending:   { label: 'Chờ duyệt',  cls: 'badge--warning', icon: <Clock size={12} />, border: 'var(--yellow)' },
@@ -285,8 +373,11 @@ export default function RequestsPage() {
   const [endTime, setEndTime] = useState('');
   const [selectedProjectId, setSelectedProjectId] = useState('');
   const [reason, setReason] = useState('');
+  const [reasonCategory, setReasonCategory] = useState('');
   const [attachmentUrl, setAttachmentUrl] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  // Cảnh báo vàng không chặn (server trả warnings khi vượt định mức VR)
+  const [submitWarnings, setSubmitWarnings] = useState([]);
 
   // Dedicated Vehicle Update Fields [P1 Bug Fix]
   const [vehiclePlate, setVehiclePlate] = useState('');
@@ -311,10 +402,71 @@ export default function RequestsPage() {
     return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
   };
 
-  // Load Guidelines from settings
+  // --- Cảnh báo thời hạn (mirror server buildRequestDeadlineFlags) ---
+  const getVnTodayStr = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const addDaysStr = (dateStr, days) => {
+    const d = new Date(dateStr + 'T00:00:00+07:00');
+    d.setDate(d.getDate() + days);
+    return d.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+  };
+
+  // Số ngày làm việc T2–T7 trong khoảng (chỉ xét T2–T7, bỏ CN) — xét định mức VR/TS
+  const countWorkingDays = (startStr, endStr) => {
+    if (!startStr) return 0;
+    const end = endStr || startStr;
+    const startDate = new Date(startStr + 'T00:00:00+07:00');
+    const endDate = new Date(end + 'T00:00:00+07:00');
+    if (isNaN(startDate.getTime()) || isNaN(endDate.getTime()) || endDate < startDate) return 1;
+    let count = 0;
+    const cur = new Date(startDate);
+    while (cur <= endDate) {
+      if (cur.getDay() !== 0) count += 1;
+      cur.setDate(cur.getDate() + 1);
+    }
+    return count;
+  };
+
+  // Cảnh báo inline khi tạo đơn (không chặn)
+  const inlineWarnings = useMemo(() => {
+    const list = [];
+    if (!startDate) return list;
+    const today = getVnTodayStr();
+    const currentMonth = today.slice(0, 7);
+    if (EXPLANATION_TYPES.includes(type)) {
+      if (startDate < addDaysStr(today, -7) || startDate.slice(0, 7) !== currentMonth) {
+        list.push('⚠️ Quá hạn giải trình 07 ngày (hoặc khác tháng hiện tại) — QL vẫn có thể duyệt.');
+      }
+    }
+    if (type === 'annual_leave' || type === 'unpaid_leave') {
+      if (startDate < addDaysStr(today, 2)) {
+        list.push('⚠️ Báo muộn (dưới 02 ngày) — cần QL xác nhận ngoại lệ.');
+      }
+    }
+    if (REASON_CATEGORIES[type]) {
+      const meta = REASON_CATEGORIES[type].find(r => r.key === reasonCategory);
+      const entitlement = type === 'special_leave'
+        ? ({ marriage_self: 3, marriage_child: 1, funeral: 3 })[reasonCategory]
+        : undefined;
+      const requested = countWorkingDays(startDate, endDate);
+      if (entitlement && requested > entitlement) {
+        list.push(`⚠️ Vượt định mức ${entitlement} ngày (${meta?.label || reasonCategory}) — cần QL/GĐ xác nhận.`);
+      }
+    }
+    return list;
+  }, [startDate, endDate, type, reasonCategory]);
+
+  // Load Guidelines from settings (chỉ merge entry có rev khớp DEFAULT — phòng store cũ)
   useEffect(() => {
     if (systemSettings?.request_guidelines && typeof systemSettings.request_guidelines === 'object') {
-      const merged = { ...DEFAULT_REQUEST_GUIDELINES, ...systemSettings.request_guidelines };
+      const stored = systemSettings.request_guidelines;
+      const merged = { ...DEFAULT_REQUEST_GUIDELINES };
+      Object.keys(DEFAULT_REQUEST_GUIDELINES).forEach(key => {
+        const entry = stored[key];
+        const def = DEFAULT_REQUEST_GUIDELINES[key];
+        if (entry && typeof entry === 'object' && Number(entry.rev) === def.rev) {
+          merged[key] = { ...def, ...entry, rev: def.rev };
+        }
+      });
       setGuidelines(merged);
       setDraftGuidelines(merged);
     }
@@ -638,12 +790,20 @@ export default function RequestsPage() {
     const queryType = searchParams.get('type');
     const queryCreate = searchParams.get('create');
     if (queryType && TYPE_CONFIG[queryType]) {
+      // type=late|early_leave|forgot_checkout → preselect thẻ GT với đúng case
       setType(queryType);
+      setReasonCategory('');
+      setSubmitWarnings([]);
       setShowForm(true);
     } else if (queryCreate === 'true') {
       setShowForm(true);
     }
   }, [searchParams]);
+
+  // Mở form mới thì xoá cảnh báo cũ
+  useEffect(() => {
+    if (!showForm) setSubmitWarnings([]);
+  }, [showForm]);
 
   // Image picker helper
   const handleImagePick = (e) => {
@@ -664,6 +824,16 @@ export default function RequestsPage() {
   const handleCreateRequest = async () => {
     if (!startDate) {
       toast.error('Vui lòng chọn ngày áp dụng');
+      return;
+    }
+
+    if (REASON_CATEGORIES[type] && !reasonCategory) {
+      toast.error(`Vui lòng chọn lý do cụ thể cho đơn "${TYPE_CONFIG[type]?.label || type}"`);
+      return;
+    }
+
+    if (type === 'night_shift' && (!startTime || !endTime)) {
+      toast.error('Đơn ca đêm cần nhập giờ bắt đầu và giờ kết thúc (VD: 22:00 – 06:00)');
       return;
     }
 
@@ -695,12 +865,13 @@ export default function RequestsPage() {
 
     setSubmitting(true);
     try {
-      await api.post('/requests', {
+      const { data } = await api.post('/requests', {
         type,
         start_date: startDate,
         end_date: endDate || startDate,
         start_time: startTime || null,
         end_time: endTime || null,
+        reason_category: REASON_CATEGORIES[type] ? reasonCategory : null,
         project_id: selectedProjectId || null,
         project_name: selectedProj ? selectedProj.name : null,
         proposed_parking_location: type === 'vehicle_update' ? vehicleParkingLocation : null,
@@ -709,11 +880,18 @@ export default function RequestsPage() {
         attachment_url: attachmentUrl || null,
       });
 
-      toast.success('Gửi đơn thành công! 📝');
-      setShowForm(false);
+      const warnings = Array.isArray(data?.warnings) ? data.warnings : [];
+      setSubmitWarnings(warnings);
+      if (warnings.length > 0) {
+        // Giữ đơn đã tạo, chỉ hiện cảnh báo vàng không chặn
+        toast.warning('Đơn đã được gửi kèm cảnh báo — vui lòng xem lại ⚠️');
+      } else {
+        toast.success('Gửi đơn thành công! 📝');
+        setShowForm(false);
+      }
       // Reset form
       setStartDate(''); setEndDate(''); setStartTime(''); setEndTime('');
-      setReason(''); setSelectedProjectId(''); setAttachmentUrl('');
+      setReason(''); setReasonCategory(''); setSelectedProjectId(''); setAttachmentUrl('');
       setVehiclePlate(''); setVehicleModel(''); setVehicleColor('');
       loadData();
     } catch (err) {
@@ -943,7 +1121,7 @@ export default function RequestsPage() {
               onClick={() => setShowGuidelineModal(true)}
               className="btn btn--ghost"
               style={{ padding: '7px 12px', fontSize: '12.5px', fontWeight: 700, display: 'flex', alignItems: 'center', gap: '6px' }}
-              title="Xem bảng quy định 11 loại đơn từ và thời hạn nộp"
+              title="Xem bảng quy định 16 loại đơn từ và thời hạn nộp"
             >
               <Info size={16} /> Xem quy định
             </button>
@@ -1200,7 +1378,7 @@ export default function RequestsPage() {
                 />
               </div>
 
-              {/* Type Filter [P2 Bug Fix: Full 11 types] */}
+              {/* Type Filter [16 loại đơn] */}
               <div>
                 <select className="form-select" value={typeFilter} onChange={e => setTypeFilter(e.target.value)} style={{ padding: '8px 10px', fontSize: '12.5px' }}>
                   <option value="all">📂 Tất cả loại đơn</option>
@@ -1332,6 +1510,27 @@ export default function RequestsPage() {
                         💬 "{r.reason}"
                       </div>
 
+                      {/* Lý do cụ thể VR/TS + badge cảnh báo thời hạn (không chặn duyệt) */}
+                      {(r.reason_category_label || r.out_of_explanation_window || r.late_notice) && (
+                        <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', margin: '0 0 8px 0' }}>
+                          {r.reason_category_label && (
+                            <span className="badge badge--warning" style={{ fontSize: '11px', padding: '3px 8px' }}>
+                              📎 {r.reason_category_label}
+                            </span>
+                          )}
+                          {r.out_of_explanation_window && (
+                            <span className="badge badge--warning" style={{ fontSize: '11px', padding: '3px 8px' }}>
+                              ⚠️ Quá hạn giải trình 07 ngày
+                            </span>
+                          )}
+                          {r.late_notice && (
+                            <span className="badge badge--warning" style={{ fontSize: '11px', padding: '3px 8px' }}>
+                              ⚠️ Báo muộn (dưới 02 ngày)
+                            </span>
+                          )}
+                        </div>
+                      )}
+
                       {/* Attachment Photo Thumbnail */}
                       {(r.has_attachment || r.attachment_url) && (
                         <div style={{ margin: '8px 0', display: 'flex', alignItems: 'center', gap: '8px' }}>
@@ -1448,7 +1647,7 @@ export default function RequestsPage() {
         )}
       </div>
 
-      {/* 4. MODAL: XEM QUY ĐỊNH 11 LOẠI ĐƠN TỪ */}
+      {/* 4. MODAL: XEM QUY ĐỊNH 16 LOẠI ĐƠN TỪ */}
       {showGuidelineModal && (
         <div className="modal-overlay" onClick={() => setShowGuidelineModal(false)}>
           <div
@@ -1466,8 +1665,8 @@ export default function RequestsPage() {
                   <FileText size={22} color="var(--primary)" />
                 </div>
                 <div>
-                  <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text)', margin: 0 }}>Quy Định & Thời Hạn 11 Loại Đơn Từ</h3>
-                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Quy chế nghỉ phép, công tác, WFH, giải trình đi muộn/về sớm và đổi xe</div>
+                  <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text)', margin: 0 }}>Quy Định & Thời Hạn Đơn Từ</h3>
+                  <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Theo Quy chế tiền lương ET-HR-2027</div>
                 </div>
               </div>
               <button onClick={() => setShowGuidelineModal(false)} className="btn btn--ghost" style={{ padding: '6px 10px', borderRadius: '8px' }}>
@@ -1475,39 +1674,52 @@ export default function RequestsPage() {
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '12px', marginBottom: '18px' }}>
-              {Object.entries(guidelines).map(([key, g]) => (
-                <div key={key} style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: '12px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span style={{ fontSize: '12.5px', fontWeight: 800, color: g.color, background: g.bg, padding: '3px 8px', borderRadius: '6px', border: `1px solid ${g.color}33` }}>
-                      {g.label}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setType(key);
-                        setShowGuidelineModal(false);
-                        setShowForm(true);
-                      }}
-                      className="btn btn--ghost"
-                      style={{ fontSize: '11px', padding: '3px 8px', color: 'var(--primary)' }}
-                    >
-                      + Tạo đơn này
-                    </button>
+            {REQUEST_GROUPS.map(group => {
+              const entries = Object.entries(guidelines).filter(([key]) => (TYPE_CONFIG[key]?.group || 'other') === group.key);
+              if (entries.length === 0) return null;
+              return (
+                <div key={group.key} style={{ marginBottom: '18px' }}>
+                  <div style={{ fontSize: '13px', fontWeight: 800, color: 'var(--text)', marginBottom: '10px', paddingBottom: '6px', borderBottom: '1px solid var(--border-muted)' }}>
+                    {group.label}
                   </div>
-                  <div style={{ fontSize: '12.5px', color: 'var(--text)', fontWeight: 600 }}>{g.desc}</div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
-                    ⏰ <strong>Thời điểm:</strong> {g.timing}
-                  </div>
-                  <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
-                    📌 <strong>Yêu cầu:</strong> {g.requirement}
-                  </div>
-                  <div style={{ fontSize: '11px', color: 'var(--primary)', background: 'var(--primary-soft)', padding: '4px 8px', borderRadius: '6px' }}>
-                    ⚡ {g.impact}
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(340px, 1fr))', gap: '12px' }}>
+                    {entries.map(([key, g]) => (
+                      <div key={key} style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: '12px', padding: '14px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                          <span style={{ fontSize: '12.5px', fontWeight: 800, color: g.color, background: g.bg, padding: '3px 8px', borderRadius: '6px', border: `1px solid ${g.color}33` }}>
+                            {g.label}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setType(key);
+                              setReasonCategory('');
+                              setSubmitWarnings([]);
+                              setShowGuidelineModal(false);
+                              setShowForm(true);
+                            }}
+                            className="btn btn--ghost"
+                            style={{ fontSize: '11px', padding: '3px 8px', color: 'var(--primary)' }}
+                          >
+                            + Tạo đơn này
+                          </button>
+                        </div>
+                        <div style={{ fontSize: '12.5px', color: 'var(--text)', fontWeight: 600 }}>{g.desc}</div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-secondary)' }}>
+                          ⏰ <strong>Thời điểm:</strong> {g.timing}
+                        </div>
+                        <div style={{ fontSize: '11.5px', color: 'var(--text-muted)' }}>
+                          📌 <strong>Yêu cầu:</strong> {g.requirement}
+                        </div>
+                        <div style={{ fontSize: '11px', color: 'var(--primary)', background: 'var(--primary-soft)', padding: '4px 8px', borderRadius: '6px' }}>
+                          ⚡ {g.impact}
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
-              ))}
-            </div>
+              );
+            })}
 
             {isAdmin && (
               <div style={{ display: 'flex', justifyContent: 'flex-end', borderTop: '1px solid var(--border-muted)', paddingTop: '14px' }}>
@@ -1556,14 +1768,98 @@ export default function RequestsPage() {
               </button>
             </div>
 
-            {/* Request Type Selector */}
+            {/* Request Type Selector — 3 nhóm theo Quy chế + nhóm Khác */}
             <div className="form-group" style={{ marginBottom: '12px' }}>
               <label className="form-label" style={{ fontWeight: 700 }}>Loại đơn cần gửi *</label>
-              <select className="form-select" value={type} onChange={e => setType(e.target.value)}>
-                {Object.entries(TYPE_CONFIG).map(([k, v]) => (
-                  <option key={k} value={k}>{v.label}</option>
-                ))}
-              </select>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '12px' }}>
+                {REQUEST_GROUPS.map(group => {
+                  const items = Object.entries(TYPE_CONFIG).filter(([, v]) => v.group === group.key);
+                  if (items.length === 0) return null;
+                  const isGtGroup = group.key === 'attendance';
+                  const gtSelected = EXPLANATION_TYPES.includes(type);
+                  return (
+                    <div key={group.key} role="group" aria-label={group.label}>
+                      <div style={{ fontSize: '11px', fontWeight: 800, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: '6px' }}>
+                        {group.label}
+                      </div>
+                      {isGtGroup ? (
+                        <>
+                          <button
+                            type="button"
+                            aria-pressed={gtSelected}
+                            onClick={() => {
+                              setType('late');
+                              setReasonCategory('');
+                              setSubmitWarnings([]);
+                            }}
+                            style={{
+                              width: '100%', textAlign: 'left', padding: '10px 12px', borderRadius: '10px', cursor: 'pointer',
+                              border: `1.5px solid ${gtSelected ? 'var(--primary)' : 'var(--border)'}`,
+                              background: gtSelected ? 'var(--primary-soft)' : 'var(--bg-raised)',
+                              fontWeight: 700, fontSize: '13px', color: gtSelected ? 'var(--primary)' : 'var(--text)',
+                            }}
+                          >
+                            📝 Giải trình công (GT)
+                          </button>
+                          {gtSelected && (
+                            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: '6px', marginTop: '6px' }}>
+                              {GT_CASES.map(c => (
+                                <button
+                                  key={c.key}
+                                  type="button"
+                                  aria-pressed={type === c.key}
+                                  onClick={() => { setType(c.key); setSubmitWarnings([]); }}
+                                  style={{
+                                    padding: '8px 6px', borderRadius: '8px', cursor: 'pointer', fontSize: '11.5px', fontWeight: 700,
+                                    border: `1.5px solid ${type === c.key ? 'var(--yellow)' : 'var(--border)'}`,
+                                    background: type === c.key ? 'var(--yellow-soft)' : 'var(--bg-card)',
+                                    color: type === c.key ? 'var(--text)' : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {TYPE_CONFIG[c.key].label}
+                                </button>
+                              ))}
+                            </div>
+                          )}
+                          {items.filter(([k]) => !EXPLANATION_TYPES.includes(k)).map(([k, v]) => (
+                            <button
+                              key={k}
+                              type="button"
+                              aria-pressed={type === k}
+                              onClick={() => { setType(k); setReasonCategory(''); setSubmitWarnings([]); }}
+                              style={{
+                                width: '100%', textAlign: 'left', marginTop: '6px', padding: '10px 12px', borderRadius: '10px', cursor: 'pointer',
+                                border: `1.5px solid ${type === k ? v.color : 'var(--border)'}`,
+                                background: type === k ? v.bg : 'var(--bg-raised)',
+                                fontWeight: 700, fontSize: '13px', color: type === k ? v.color : 'var(--text)',
+                              }}
+                            >
+                              {v.label}
+                            </button>
+                          ))}
+                        </>
+                      ) : (
+                        items.map(([k, v]) => (
+                          <button
+                            key={k}
+                            type="button"
+                            aria-pressed={type === k}
+                            onClick={() => { setType(k); setReasonCategory(''); setSubmitWarnings([]); }}
+                            style={{
+                              width: '100%', textAlign: 'left', marginBottom: '6px', padding: '10px 12px', borderRadius: '10px', cursor: 'pointer',
+                              border: `1.5px solid ${type === k ? v.color : 'var(--border)'}`,
+                              background: type === k ? v.bg : 'var(--bg-raised)',
+                              fontWeight: 700, fontSize: '13px', color: type === k ? v.color : 'var(--text)',
+                            }}
+                          >
+                            {v.label}
+                          </button>
+                        ))
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
             </div>
 
             {/* Mini guideline banner */}
@@ -1790,7 +2086,100 @@ export default function RequestsPage() {
                     </select>
                   </div>
                 )}
+
+                {/* Lý do cụ thể bắt buộc cho đơn VR/TS (Quy chế Đ.10) */}
+                {REASON_CATEGORIES[type] && (
+                  <div className="form-group" style={{ marginBottom: '12px' }}>
+                    <label className="form-label" style={{ fontWeight: 700 }}>📎 Lý do cụ thể *</label>
+                    <select
+                      className="form-select"
+                      value={reasonCategory}
+                      onChange={e => setReasonCategory(e.target.value)}
+                      aria-label="Chọn lý do cụ thể cho đơn nghỉ Hỷ/Tang/Việc riêng hoặc Thai sản"
+                    >
+                      <option value="">-- Chọn lý do cụ thể --</option>
+                      {REASON_CATEGORIES[type].map(rc => (
+                        <option key={rc.key} value={rc.key}>{rc.label}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Ca đêm: giờ bắt đầu & kết thúc bắt buộc (22h–06h, qua đêm nếu end < start) */}
+                {type === 'night_shift' && (
+                  <div style={{ background: 'var(--bg-raised)', border: '1px solid var(--border)', borderRadius: '12px', padding: '12px', marginBottom: '12px' }}>
+                    <div style={{ fontSize: '12px', fontWeight: 700, color: '#6366f1', marginBottom: '8px' }}>
+                      🌙 Khung ca đêm 22h00–06h00
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <label className="form-label" style={{ fontWeight: 700 }}>⏱️ Giờ bắt đầu *</label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          value={startTime}
+                          onChange={e => setStartTime(e.target.value)}
+                          onClick={e => e.target.showPicker && e.target.showPicker()}
+                        />
+                      </div>
+                      <div className="form-group" style={{ margin: 0 }}>
+                        <label className="form-label" style={{ fontWeight: 700 }}>⏱️ Giờ kết thúc *</label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          value={endTime}
+                          onChange={e => setEndTime(e.target.value)}
+                          onClick={e => e.target.showPicker && e.target.showPicker()}
+                        />
+                      </div>
+                    </div>
+                    <div style={{ marginTop: '6px', fontSize: '11px', color: 'var(--text-secondary)' }}>
+                      💡 Giờ kết thúc nhỏ hơn giờ bắt đầu = qua đêm.
+                    </div>
+                  </div>
+                )}
+
+                {/* Đổi ca/Nghỉ bù: khoảng ngày + giờ tùy chọn (đổi ca trong ngày) */}
+                {type === 'compensatory_leave' && (
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px' }}>
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label" style={{ fontWeight: 700 }}>⏱️ Từ giờ (tùy chọn)</label>
+                      <input
+                        type="time"
+                        className="form-input"
+                        value={startTime}
+                        onChange={e => setStartTime(e.target.value)}
+                        onClick={e => e.target.showPicker && e.target.showPicker()}
+                      />
+                    </div>
+                    <div className="form-group" style={{ margin: 0 }}>
+                      <label className="form-label" style={{ fontWeight: 700 }}>⏱️ Đến giờ (tùy chọn)</label>
+                      <input
+                        type="time"
+                        className="form-input"
+                        value={endTime}
+                        onChange={e => setEndTime(e.target.value)}
+                        onClick={e => e.target.showPicker && e.target.showPicker()}
+                      />
+                    </div>
+                  </div>
+                )}
               </>
+            )}
+
+            {/* Cảnh báo inline không chặn (thời hạn / định mức) */}
+            {inlineWarnings.length > 0 && (
+              <div style={{ background: 'var(--yellow-soft)', border: '1px solid var(--yellow)', borderRadius: '10px', padding: '10px 12px', marginBottom: '14px', fontSize: '12px', color: 'var(--text)', lineHeight: 1.5 }}>
+                {inlineWarnings.map((w, i) => <div key={i}>{w}</div>)}
+              </div>
+            )}
+
+            {/* Cảnh báo server trả về sau khi gửi (đơn vẫn được tạo) */}
+            {submitWarnings.length > 0 && (
+              <div style={{ background: 'var(--yellow-soft)', border: '1px solid var(--yellow)', borderRadius: '10px', padding: '10px 12px', marginBottom: '14px', fontSize: '12px', color: 'var(--text)', lineHeight: 1.5 }}>
+                <div style={{ fontWeight: 800, marginBottom: '4px' }}>⚠️ Đơn đã gửi kèm cảnh báo:</div>
+                {submitWarnings.map((w, i) => <div key={i}>• {w}</div>)}
+              </div>
             )}
 
             {/* Reason */}
@@ -1994,9 +2383,17 @@ export default function RequestsPage() {
             <div className="form-group" style={{ marginBottom: '14px' }}>
               <label className="form-label" style={{ fontWeight: 700 }}>Chọn loại đơn cần chỉnh sửa</label>
               <select className="form-select" value={editingTypeKey} onChange={e => setEditingTypeKey(e.target.value)}>
-                {Object.entries(draftGuidelines).map(([k, v]) => (
-                  <option key={k} value={k}>{v.label}</option>
-                ))}
+                {REQUEST_GROUPS.map(group => {
+                  const entries = Object.entries(draftGuidelines).filter(([k]) => (TYPE_CONFIG[k]?.group || 'other') === group.key);
+                  if (entries.length === 0) return null;
+                  return (
+                    <optgroup key={group.key} label={group.label}>
+                      {entries.map(([k, v]) => (
+                        <option key={k} value={k}>{v.label}</option>
+                      ))}
+                    </optgroup>
+                  );
+                })}
               </select>
             </div>
 

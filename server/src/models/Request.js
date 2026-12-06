@@ -10,8 +10,16 @@ const requestSchema = new mongoose.Schema(
     },
     type: {
       type: String,
-      enum: ['late', 'early_leave', 'forgot_checkout', 'overtime', 'business_trip', 'foreign_trip', 'wfh', 'sick_leave', 'annual_leave', 'unpaid_leave', 'vehicle_update', 'other'],
+      // 16 loại: 12 loại cũ + special_leave (VR) / maternity_leave (TS) /
+      // compensatory_leave (NB) / night_shift (Đ). Danh mục chuẩn ở utils/requestTypes.js
+      enum: ['late', 'early_leave', 'forgot_checkout', 'overtime', 'business_trip', 'foreign_trip', 'wfh', 'sick_leave', 'annual_leave', 'unpaid_leave', 'special_leave', 'maternity_leave', 'compensatory_leave', 'night_shift', 'vehicle_update', 'other'],
       required: true,
+    },
+    // Lý do cụ thể của đơn VR (marriage_self/marriage_child/funeral) và TS
+    // (maternity/prenatal_check/recuperation). Các loại khác để null.
+    reason_category: {
+      type: String,
+      default: null,
     },
     start_date: {
       type: String, // YYYY-MM-DD

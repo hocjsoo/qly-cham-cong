@@ -13,6 +13,8 @@ const TYPE_LABELS = {
   late: 'Đi muộn', early_leave: 'Về sớm', forgot_checkout: 'Bổ sung giờ checkout', overtime: 'Tăng ca',
   business_trip: 'Công tác trong nước', foreign_trip: 'Công tác nước ngoài', wfh: 'Work from home',
   sick_leave: 'Nghỉ ốm', annual_leave: 'Nghỉ phép', unpaid_leave: 'Nghỉ không lương',
+  special_leave: 'Nghỉ Hỷ/Tang/Việc riêng', maternity_leave: 'Thai sản/Khám thai/Dưỡng sức',
+  compensatory_leave: 'Đổi ca/Nghỉ bù', night_shift: 'Đăng ký ca đêm',
   vehicle_update: 'Đổi thông tin gửi xe', other: 'Đơn từ'
 };
 

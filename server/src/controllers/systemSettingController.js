@@ -1,16 +1,48 @@
 // controllers/systemSettingController.js - He thong cai dat
 const SystemSetting = require('../models/SystemSetting');
+const { REQUEST_TYPES } = require('../utils/requestTypes');
 
+// Chỉ giữ các field hiển thị hợp lệ của một mục quy định đơn từ
+const GUIDELINE_STRING_FIELDS = ['label', 'desc', 'timing', 'requirement', 'impact', 'color', 'bg'];
+
+const sanitizeGuidelineEntry = (entry, rev) => {
+  if (!entry || typeof entry !== 'object') return null;
+  const clean = {};
+  for (const field of GUIDELINE_STRING_FIELDS) {
+    if (typeof entry[field] === 'string') clean[field] = entry[field];
+  }
+  if (Object.keys(clean).length === 0) return null;
+  clean.rev = rev;
+  return clean;
+};
+
+// Bản ghi đè cũ (không có rev, hoặc rev khác registry) sẽ bị bỏ để client dùng mặc định mới
+// — nhờ đó sửa quy định trong code là production tự cập nhật (Quy chế ET-HR-2027).
 const normalizeRequestGuidelines = (guidelines) => {
   if (!guidelines || typeof guidelines !== 'object') return guidelines;
-  const migrated = { ...guidelines };
-  if (migrated.late && typeof migrated.late === 'object' && typeof migrated.late.desc === 'string' && migrated.late.desc.includes('08:30')) {
-    migrated.late = { ...migrated.late, desc: migrated.late.desc.replace(/08:30/g, '09:00') };
+  const normalized = {};
+  for (const [type, entry] of Object.entries(guidelines)) {
+    const meta = REQUEST_TYPES[type];
+    if (!meta) continue; // loại đơn không còn tồn tại
+    if (entry && typeof entry === 'object' && entry.rev === meta.rev) {
+      const clean = sanitizeGuidelineEntry(entry, meta.rev);
+      if (clean) normalized[type] = clean;
+    }
   }
-  if (migrated.early_leave && typeof migrated.early_leave === 'object' && typeof migrated.early_leave.desc === 'string' && migrated.early_leave.desc.includes('17:30')) {
-    migrated.early_leave = { ...migrated.early_leave, desc: migrated.early_leave.desc.replace(/17:30/g, '18:30') };
+  return normalized;
+};
+
+// Chuẩn hóa payload từ client: chỉ nhận loại đơn hợp lệ, đóng dấu rev hiện hành
+const sanitizeIncomingRequestGuidelines = (guidelines) => {
+  if (!guidelines || typeof guidelines !== 'object') return guidelines;
+  const sanitized = {};
+  for (const [type, entry] of Object.entries(guidelines)) {
+    const meta = REQUEST_TYPES[type];
+    if (!meta) continue;
+    const clean = sanitizeGuidelineEntry(entry, meta.rev);
+    if (clean) sanitized[type] = clean;
   }
-  return migrated;
+  return sanitized;
 };
 
 // GET /api/settings - Read-only public settings
@@ -34,31 +66,38 @@ const getSettings = async (req, res) => {
   }
 };
 
+// Cờ cho phép ghi đè quy định đơn từ. Mặc định tắt: quy định do code (utils/requestTypes.js
+// + DEFAULT_REQUEST_GUIDELINES phía client) quản lý theo Quy chế ET-HR-2027, tránh Admin
+// vô tình lưu lại số liệu cũ. Bật cờ này khi cần Admin tự sửa nội dung từng loại đơn.
+const ALLOW_CUSTOM_GUIDELINES = process.env.ALLOW_CUSTOM_REQUEST_GUIDELINES === 'true';
+
 // PUT /api/settings
 const updateSettings = async (req, res) => {
   try {
     let settings = await SystemSetting.findOne({ key: 'global' });
     if (!settings) settings = new SystemSetting({ key: 'global' });
 
-    const fields = [
+    // Chỉ nhận các field cấu hình hợp lệ — chống mass assignment (không nhận _id, role, ...)
+    const allowedFields = new Set([
       'work_start_time', 'work_end_time', 'lunch_break_start', 'lunch_break_end',
       'minor_late_mins', 'medium_late_mins', 'work_hours_per_day', 'ot_start_time', 'ot_mode',
       'working_days', 'holidays', 'makeup_days',
       'company_name', 'company_logo_url', 'company_address', 'email_footer_note',
-      'announcement_display_days', 'anniversary_display_mode', 'anniversary_display_days',
-      'request_guidelines',
-    ];
+      'announcement_display_days', 'anniversary_display_days',
+      ...(ALLOW_CUSTOM_GUIDELINES ? ['request_guidelines'] : []),
+    ]);
 
-    for (const field of fields) {
-      if (req.body[field] !== undefined) {
-        if (field === 'minor_late_mins' || field === 'medium_late_mins' || field === 'work_hours_per_day' || field === 'announcement_display_days' || field === 'anniversary_display_days') {
-          const num = Number(req.body[field]);
-          settings[field] = field === 'work_hours_per_day'
-            ? Math.min(16, Math.max(1, Math.round(num) || 8))
-            : num;
-        } else {
-          settings[field] = req.body[field];
-        }
+    for (const [field, value] of Object.entries(req.body || {})) {
+      if (!allowedFields.has(field)) continue;
+      if (field === 'minor_late_mins' || field === 'medium_late_mins' || field === 'work_hours_per_day' || field === 'announcement_display_days' || field === 'anniversary_display_days') {
+        const num = Number(value);
+        settings[field] = field === 'work_hours_per_day'
+          ? Math.min(16, Math.max(1, Math.round(num) || 8))
+          : num;
+      } else if (field === 'request_guidelines') {
+        settings[field] = sanitizeIncomingRequestGuidelines(value);
+      } else {
+        settings[field] = value;
       }
     }
 

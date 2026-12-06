@@ -43,6 +43,8 @@ const runAttendancePayloadTests = require('./integration/attendancePayload.test'
 const runDashboardPerformanceTests = require('./performance/dashboardPerformance.test');
 const runRequestHttpPipelineTests = require('./integration/requestHttpPipeline.test');
 const runTtsScheduleHttpTests = require('./integration/ttsScheduleHttp.test');
+const runPayrollTimesheetTests = require('./unit/payrollTimesheet.test');
+const runPayrollTimesheetHttpTests = require('./integration/payrollTimesheetHttp.test');
 const runServerSecurityMiddlewareTests = require('./integration/serverSecurityMiddleware.test');
 
 // Expert QA & Process Validation Suites
@@ -129,6 +131,7 @@ async function runAllTests() {
     runFundManagementTests(assert);
     runLeaderboardRankingTests();
     runTtsWeeklyScheduleTests(assert);
+    runPayrollTimesheetTests(assert);
     await runOvernightShiftAndOtTests(assert);
 
     // === PHẦN 2: FRONTEND UI & CLIENT STATE ===
@@ -149,6 +152,7 @@ async function runAllTests() {
     await runDashboardPerformanceTests(assert);
     await runRequestHttpPipelineTests(assert);
     await runTtsScheduleHttpTests(assert);
+    await runPayrollTimesheetHttpTests(assert);
     await runServerSecurityMiddlewareTests(assert);
 
     // === PHẦN 4: KIỂM THỬ HIỆU NĂNG & BENCHMARK ===

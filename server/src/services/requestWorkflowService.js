@@ -185,6 +185,7 @@ const restoreRequestSnapshot = async (request, session = null) => {
         const att = await attQuery;
 
         if (rec.was_created) {
+          // Bản ghi do chính đơn này tạo ra → xóa hẳn để trả Bảng công về nguyên trạng
           if (att && !att.check_in_time) {
             let delQuery = Attendance.findByIdAndDelete(att._id);
             if (session && typeof delQuery.session === 'function') delQuery = delQuery.session(session);
@@ -246,7 +247,8 @@ const restoreRequestSnapshot = async (request, session = null) => {
           att.ot_hours = Math.max(0, (att.ot_hours || 0) - calculatedOtHours);
           att.notes = att.notes ? att.notes.replace(/Duyệt tăng ca OT[^\n|]*/g, '').trim() : '';
           await att.save(session ? { session } : undefined);
-        } else if (['annual_leave', 'sick_leave', 'unpaid_leave'].includes(request.type)) {
+        } else if (['annual_leave', 'sick_leave', 'unpaid_leave', 'special_leave', 'maternity_leave', 'compensatory_leave'].includes(request.type)) {
+          // Các loại nghỉ: nếu ngày đó chưa có chấm công thật thì xóa bản ghi đơn tạo ra
           if (!att.check_in_time) {
             let delQuery = Attendance.findByIdAndDelete(att._id);
             if (session && typeof delQuery.session === 'function') delQuery = delQuery.session(session);
