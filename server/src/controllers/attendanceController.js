@@ -16,6 +16,7 @@ const {
   calculateOT,
   calculateAttendanceMetrics,
   calculateWorkedWorkUnits,
+  DEFAULT_SHIFT_WINDOWS,
   formatWorkUnitSymbol,
   normalizeHolidayMultiplier,
   getVnDateString,
@@ -650,7 +651,7 @@ const checkOut = async (req, res) => {
 
     let settingsQuery = SystemSetting.findOne({ key: 'global' });
     if (settingsQuery && typeof settingsQuery.select === 'function') {
-      settingsQuery = settingsQuery.select('work_end_time ot_start_time work_hours_per_day lunch_break_start lunch_break_end');
+      settingsQuery = settingsQuery.select('work_start_time work_end_time ot_start_time work_hours_per_day lunch_break_start lunch_break_end');
     }
     if (settingsQuery && typeof settingsQuery.lean === 'function') settingsQuery = settingsQuery.lean();
 
@@ -745,13 +746,16 @@ const checkOut = async (req, res) => {
         attendance.work_units = normalizeHolidayMultiplier(activeHoliday.work_multiplier);
       }
     }
-    // Chốt công theo GIỜ VÀO/RA thực tế của cả ngày (không trừ nghỉ trưa):
-    // muộn nhưng ở lại đủ 8h -> 1.0 công; thiếu giờ mới trừ. WFH/site/client & ngày lễ miễn trừ.
-    // Nếu Admin đã chốt ký hiệu công thủ công thì giữ nguyên, không tự tính lại.
+    // Chốt công theo GIỜ TRONG KHUNG CA (khách chốt 07/12/2026):
+    // "Đi muộn dù ở lại bù đủ giờ KHÔNG tự động thành 1,0" — giờ ngoài ca là cột OT riêng.
+    // WFH/site/client & ngày lễ miễn trừ. Admin đã chốt ký hiệu thủ công thì giữ nguyên.
     else if (!['wfh', 'site', 'client'].includes(attendance.check_in_type) && !hasExplicitSymbolOverride(attendance.notes)) {
-      // Chỉ tính giờ vào/ra, không trừ nghỉ trưa
       const worked = calculateWorkedWorkUnits(checkInTime, now, {
         standardMinutes: (Number(settings?.work_hours_per_day) || 8) * 60,
+        workStart: settings?.work_start_time || DEFAULT_SHIFT_WINDOWS.workStart,
+        lunchStart: settings?.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart,
+        lunchEnd: settings?.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd,
+        workEnd: settings?.work_end_time || DEFAULT_SHIFT_WINDOWS.workEnd,
       });
       attendance.work_units = worked.workUnits;
     }

@@ -2016,8 +2016,9 @@ async function runControllerIntegrationTests(assert) {
       'TC-HTTP-23.6: POST /api/attendance/checkout bị chặn 403 Forbidden khi tháng đã chốt khóa'
     );
 
-    // TC-HTTP-23.6b [21/10/2026]: Checkout chốt công theo GIỜ VÀO/RA (không trừ nghỉ trưa)
-    // Ca 11:00 -> 18:30 = 7h30 => 450/480 = 0.9375 công; ca 10:00 -> 18:30 = 8h30 => 1.0 công
+    // TC-HTTP-23.6b [07/12/2026]: Công = giờ TRONG KHUNG CA (sáng 09:00–12:30 + chiều 14:00–18:30).
+    // Khách chốt: đi muộn dù ở lại bù đủ giờ KHÔNG tự động thành 1.0; giờ ngoài ca là cột OT riêng.
+    // Ca 11:00 -> 18:30 = 6h trong ca => 360/480 = 0.75 công; ca 10:00 -> 18:30 = 7h => 0.875 công.
     const RealDateCheckout = global.Date;
     // Lưu mock hiện tại để khôi phục sau test (tránh rò rỉ sang các test kế tiếp)
     const savedMocks = {
@@ -2071,11 +2072,11 @@ async function runControllerIntegrationTests(assert) {
         .set('Authorization', `Bearer ${employeeToken}`)
         .send({ lat: 21.0285, lng: 105.8542 });
       assert(
-        resShort.status === 200 && resShort.body.attendance.work_units === 0.9375,
-        'TC-HTTP-23.6b: Checkout ca 11:00->18:30 = 7h30 -> 0.9375 công (không trừ nghỉ trưa)'
+        resShort.status === 200 && resShort.body.attendance.work_units === 0.75,
+        'TC-HTTP-23.6b: Checkout ca 11:00->18:30 -> 6h trong ca = 0.75 công (đi muộn không bù bằng giờ ngoài ca)'
       );
 
-      // 2. Vào 10:00, ra 18:30 -> 8h30 -> đủ 1.0 công (muộn 1h không bị trừ)
+      // 2. Vào 10:00, ra 18:30 -> 7h trong ca = 0.875 công (muộn 1h vẫn bị trừ, không auto 1.0)
       global.Date = RealDateCheckout;
       const lateButFull = makeOpenShift('2026-10-21T10:00:00+07:00');
       Attendance.findOne = async function() { return lateButFull; };
@@ -2089,8 +2090,8 @@ async function runControllerIntegrationTests(assert) {
         .set('Authorization', `Bearer ${employeeToken}`)
         .send({ lat: 21.0285, lng: 105.8542 });
       assert(
-        resFull.status === 200 && resFull.body.attendance.work_units === 1.0,
-        'TC-HTTP-23.6c: Checkout ca 10:00->18:30 = 8h30 -> đủ 1.0 công (muộn nhưng làm đủ giờ)'
+        resFull.status === 200 && resFull.body.attendance.work_units === 0.875,
+        'TC-HTTP-23.6c: Checkout ca 10:00->18:30 -> 7h trong ca = 0.875 công (muộn 1h không được bù thành 1.0)'
       );
     } finally {
       global.Date = RealDateCheckout;

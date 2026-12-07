@@ -91,10 +91,34 @@ const formatWorkUnitSymbol = (workUnits) => {
   return `${u.toFixed(4).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',')}x`;
 };
 
-// Công theo GIỜ VÀO/RA THỰC TẾ (khách chốt 21/10/2026):
-// "không tính nghỉ trưa, chỉ tính giờ vào ra thôi" + "làm không đủ 8 tiếng mới trừ".
-// Công = min(1, (check-out - check-in) / giờ chuẩn ngày). Không trừ nghỉ trưa.
-const calculateWorkedWorkUnits = (checkInDate, checkOutDate, { standardMinutes = 480 } = {}) => {
+// Công theo GIỜ TRONG KHUNG CA (khách chốt 07/12/2026):
+// "Đi muộn dù có ở lại bù đủ giờ KHÔNG tự động thành 1,0" + "giờ công chuẩn tối đa vẫn là 8 tiếng".
+// Công = phần giao nhau của [check-in, check-out] với ca sáng + ca chiều, KHÔNG tính nghỉ trưa.
+// Giờ ngoài khung ca (OT tối, làm đêm, Chủ nhật, lễ) là cột riêng — không bù vào công hành chính.
+const DEFAULT_SHIFT_WINDOWS = Object.freeze({
+  workStart: '09:00',
+  lunchStart: '12:30',
+  lunchEnd: '14:00',
+  workEnd: '18:30',
+});
+
+// Đổi "HH:mm" thành số phút tính từ 00:00 (fallback khi chuỗi không hợp lệ)
+const clockToMinutes = (value, fallback = 0) => {
+  const candidate = typeof value === 'string' ? value.trim() : '';
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(candidate);
+  if (!match) return fallback;
+  return Number(match[1]) * 60 + Number(match[2]);
+};
+
+const calculateWorkedWorkUnits = (checkInDate, checkOutDate, options = {}) => {
+  const {
+    standardMinutes = 480,
+    workStart = DEFAULT_SHIFT_WINDOWS.workStart,
+    lunchStart = DEFAULT_SHIFT_WINDOWS.lunchStart,
+    lunchEnd = DEFAULT_SHIFT_WINDOWS.lunchEnd,
+    workEnd = DEFAULT_SHIFT_WINDOWS.workEnd,
+  } = options;
+
   const std = Number(standardMinutes) > 0 ? Number(standardMinutes) : 480;
   const checkIn = new Date(checkInDate);
   const checkOut = new Date(checkOutDate);
@@ -103,7 +127,24 @@ const calculateWorkedWorkUnits = (checkInDate, checkOutDate, { standardMinutes =
     return { workedMinutes: 0, missingMinutes: std, workUnits: 0 };
   }
 
-  const workedMinutes = Math.max(0, Math.round((checkOut.getTime() - checkIn.getTime()) / (1000 * 60)));
+  // Mốc ca tính theo NGÀY CHECK-IN (giờ Việt Nam)
+  const morningStart = buildVnThreshold(checkIn, workStart, DEFAULT_SHIFT_WINDOWS.workStart);
+  const morningEnd = buildVnThreshold(checkIn, lunchStart, DEFAULT_SHIFT_WINDOWS.lunchStart);
+  const afternoonStart = buildVnThreshold(checkIn, lunchEnd, DEFAULT_SHIFT_WINDOWS.lunchEnd);
+  const afternoonEnd = buildVnThreshold(checkIn, workEnd, DEFAULT_SHIFT_WINDOWS.workEnd);
+
+  if (!morningStart || !morningEnd || !afternoonStart || !afternoonEnd) {
+    return { workedMinutes: 0, missingMinutes: std, workUnits: 0 };
+  }
+
+  const overlapMs = (from, to) => {
+    const start = Math.max(checkIn.getTime(), from.getTime());
+    const end = Math.min(checkOut.getTime(), to.getTime());
+    return end > start ? end - start : 0;
+  };
+
+  const workedMs = overlapMs(morningStart, morningEnd) + overlapMs(afternoonStart, afternoonEnd);
+  const workedMinutes = Math.min(std, Math.round(workedMs / (1000 * 60)));
   const missingMinutes = Math.max(0, std - workedMinutes);
   const workUnits = Math.max(0, Math.round((1 - missingMinutes / std) * 10000) / 10000);
 
@@ -136,6 +177,8 @@ module.exports = {
   calculateOT,
   calculateAttendanceMetrics,
   calculateWorkedWorkUnits,
+  DEFAULT_SHIFT_WINDOWS,
+  clockToMinutes,
   formatWorkUnitSymbol,
   formatDurationHoursMinutes,
   normalizeHolidayMultiplier,

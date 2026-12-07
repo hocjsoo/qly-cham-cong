@@ -6,7 +6,7 @@ const Attendance = require('../models/Attendance');
 const Notification = require('../models/Notification');
 const TimesheetLock = require('../models/TimesheetLock');
 const SystemSetting = require('../models/SystemSetting');
-const { calculateOT, calculateAttendanceMetrics, calculateWorkedWorkUnits, normalizeHolidayMultiplier } = require('../utils/attendanceCalculations');
+const { calculateOT, calculateAttendanceMetrics, calculateWorkedWorkUnits, DEFAULT_SHIFT_WINDOWS, normalizeHolidayMultiplier } = require('../utils/attendanceCalculations');
 const { logAction } = require('../utils/auditLogger');
 const { deductLeaveOnApproval, revertLeaveOnUndo } = require('./leaveBalanceController');
 const {
@@ -701,7 +701,7 @@ const approveRequest = async (req, res) => {
       let settingQuery = SystemSetting.findOne({ key: 'global' });
       if (activeSession && typeof settingQuery.session === 'function') settingQuery = settingQuery.session(activeSession);
       if (settingQuery && typeof settingQuery.select === 'function') {
-        settingQuery = settingQuery.select('work_end_time ot_start_time work_hours_per_day lunch_break_start lunch_break_end');
+        settingQuery = settingQuery.select('work_start_time work_end_time ot_start_time work_hours_per_day lunch_break_start lunch_break_end');
       }
       if (settingQuery && typeof settingQuery.lean === 'function') settingQuery = settingQuery.lean();
       const systemSetting = await settingQuery || {};
@@ -773,10 +773,14 @@ const approveRequest = async (req, res) => {
 
             att.status = 'present';
             if (att.work_units == null || att.work_units === 0) {
-              // Chốt công theo giờ làm thực tế của ca đã bổ sung checkout (trừ nghỉ trưa)
-              // Chỉ tính giờ vào/ra, không trừ nghỉ trưa
+              // Chốt công theo giờ TRONG KHUNG CA của ngày đã bổ sung checkout
+              // (đi muộn không được bù bằng giờ OT — khách chốt 07/12/2026)
               const workedUnits = calculateWorkedWorkUnits(att.check_in_time, checkOutDate, {
                 standardMinutes: (Number(systemSetting.work_hours_per_day) || 8) * 60,
+                workStart: systemSetting.work_start_time || DEFAULT_SHIFT_WINDOWS.workStart,
+                lunchStart: systemSetting.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart,
+                lunchEnd: systemSetting.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd,
+                workEnd: systemSetting.work_end_time || DEFAULT_SHIFT_WINDOWS.workEnd,
               });
               att.work_units = workedUnits.workUnits;
             }

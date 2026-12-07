@@ -58,28 +58,34 @@ function runAttendanceTests(assert) {
   assert(r8.is_late === true && r8.late_tier === 'late_severe' && r8.late_minutes === 75 && r8.work_units === 1.0,
     'TC-ATT-08: Check-in 10:15 -> Muộn 75p, nhãn late_severe, tạm tính 1.0 công');
 
-  // TC-ATT-08.1..08.6 [21/10/2026]: Chốt công theo GIỜ VÀO/RA thuần — KHÔNG trừ nghỉ trưa
+  // TC-ATT-08.1..08.9 [07/12/2026]: Công = giờ TRONG KHUNG CA (sáng 09:00–12:30 = 3h30,
+  // chiều 14:00–18:30 = 4h30, tổng 8h), không tính nghỉ trưa, KHÔNG bù bằng giờ OT.
+  // Khách chốt: "đi muộn dù ở lại bù đủ giờ không tự động thành 1,0"; "giờ công chuẩn tối đa 8 tiếng".
   const unit = (inT, outT, std = 480) => calculateWorkedWorkUnits(
     `2026-10-21T${inT}:00+07:00`, `2026-10-21T${outT}:00+07:00`,
     { standardMinutes: std }
   ).workUnits;
 
   assert(unit('09:00', '18:30') === 1.0,
-    'TC-ATT-08.1: Đúng giờ, về 18:30 (9h30) -> đủ 1.0 công');
-  assert(unit('10:00', '19:30') === 1.0,
-    'TC-ATT-08.2: MUỘN 1h nhưng TĂNG CA đủ giờ (về 19:30) -> KHÔNG bị trừ, 1.0 công');
-  assert(unit('10:00', '18:30') === 1.0,
-    'TC-ATT-08.3: Muộn 1h, không làm bù -> vẫn 8h30 >= 8h nên 1.0 công (không trừ giờ trưa)');
-  assert(unit('09:00', '17:00') === 1.0,
-    'TC-ATT-08.4: Vào 09:00 về 17:00 -> đúng 8h -> 1.0 công');
+    'TC-ATT-08.1: Đúng giờ, về 18:30 -> đủ 1.0 công (8h trong ca)');
+  assert(unit('10:00', '19:30') === 0.875,
+    'TC-ATT-08.2: MUỘN 1h dù ở lại đến 19:30 -> KHÔNG bù thành 1.0, chỉ 0.875 công (7h trong ca)');
+  assert(unit('10:00', '18:30') === 0.875,
+    'TC-ATT-08.3: Muộn 1h về 18:30 -> 0.875 công (7h trong ca)');
+  assert(unit('09:00', '17:00') === 0.8125,
+    'TC-ATT-08.4: Vào 09:00 về 17:00 -> 6h30 trong ca = 0.8125 công');
   assert(unit('09:00', '12:00') === 0.375,
     'TC-ATT-08.5: Làm nửa buổi sáng (3h) -> 0.375 công');
-  assert(unit('09:00', '16:30') === 0.9375,
-    'TC-ATT-08.6: Vào 09:00 về 16:30 (7h30) -> 0.9375 công');
-  assert(unit('11:00', '18:30') === 0.9375,
-    'TC-ATT-08.7: Vào 11:00 (muộn 2h) về 18:30 (7h30) -> 0.9375 công');
-  assert(unit('09:00', '18:30', 570) === 1.0,
-    'TC-ATT-08.8: Chuẩn ngày 9h30 (570p) -> ngày đủ 9h30 cũng 1.0 công');
+  assert(unit('09:00', '16:30') === 0.75,
+    'TC-ATT-08.6: Vào 09:00 về 16:30 -> 6h trong ca = 0.75 công');
+  assert(unit('11:00', '18:30') === 0.75,
+    'TC-ATT-08.7: Vào 11:00 (muộn 2h) về 18:30 -> 6h trong ca = 0.75 công');
+  assert(unit('09:00', '22:00') === 1.0,
+    'TC-ATT-08.8: Làm đến 22:00 -> công hành chính tối đa 1.0 (giờ tối là cột OT riêng)');
+  assert(Math.round(unit('09:29', '22:31') * 10000) / 10000 === 0.9396,
+    'TC-ATT-08.9: Ca 09:29–22:31 -> 7h31 trong ca = 0.9396 công, không phải 1.0 (đúng ca thực tế 04/12)');
+  assert(unit('09:00', '18:30', 570) === 0.8421,
+    'TC-ATT-08.10: Chuẩn ngày khai báo 9h30 (570p) -> 8h trong ca / 570p = 0.8421 công');
 
   // TC-ATT-08.4 [NEW 20/10/2026]: Guard chống ghi đè ký hiệu Admin đã chốt (defect checkout clobber)
   assert(hasExplicitSymbolOverride('Ký hiệu: [0,875x] | Sửa: Admin') === true,
