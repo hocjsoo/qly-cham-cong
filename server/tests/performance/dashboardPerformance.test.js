@@ -117,7 +117,8 @@ async function runDashboardPerformanceTests(assert) {
       await call(actor);
       const activeFilter = {
         is_active: { $ne: false }, is_attendance_exempt: { $ne: true },
-        employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác'] },
+        // Trạng thái "Tạm nghỉ" (06/12/2026) thuộc nhóm tạm thời, cùng nhóm với nghỉ ốm/thai sản
+        employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác', 'Tạm nghỉ', 'Tam nghi'] },
       };
       assert(JSON.stringify(userFilter) === JSON.stringify(combineUserFilters(activeFilter, buildLeaderUserScope(actor, { includeSelf: true })))
         && projectFilters.length === 1 && projectFilters[0].$or[0].members === actor._id

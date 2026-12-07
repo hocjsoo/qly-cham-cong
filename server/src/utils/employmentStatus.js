@@ -2,6 +2,9 @@ const INACTIVE_EMPLOYMENT_STATUSES = Object.freeze([
   'Đã nghỉ việc', 'Da nghi viec', 'Nghỉ việc', 'Nghi viec', 'resigned', 'inactive',
   'Đang nghỉ ốm', 'Dang nghi om', 'Nghỉ ốm', 'Nghi om',
   'Nghỉ thai sản', 'Nghi thai san', 'Khác', 'Khac',
+  // Tạm nghỉ: vẫn còn quan hệ lao động nhưng tạm thời không làm việc —
+  // không tính vào sĩ số/bảng công, và KHÔNG được xếp vào "đã nghỉ việc"
+  'Tạm nghỉ', 'Tam nghi',
 ]);
 
 const RESIGNED_EMPLOYMENT_STATUSES = Object.freeze([

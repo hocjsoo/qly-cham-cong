@@ -41,7 +41,7 @@ const userSchema = new mongoose.Schema(
       default: 'KTS',
     },
     employment_status: {
-      type: String, // Đang làm việc, Đã nghỉ việc, Đang nghỉ ốm, Nghỉ thai sản, Chuyển chức vụ, Khác
+      type: String, // Đang làm việc, Đã nghỉ việc, Tạm nghỉ, Đang nghỉ ốm, Nghỉ thai sản, Chuyển chức vụ, Khác
       default: 'Đang làm việc',
     },
     start_year: {

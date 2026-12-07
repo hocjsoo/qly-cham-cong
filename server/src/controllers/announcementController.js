@@ -233,7 +233,7 @@ const getAnniversaries = async (req, res) => {
     const displayDays = setting.anniversary_display_days || 7;
 
     const users = await User.find({
-      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác'] },
+      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác', 'Tạm nghỉ', 'Tam nghi'] },
       is_active: { $ne: false },
     })
       .select('full_name email phone position start_year join_date created_at dob department_id department_ids avatar_url employee_code')

@@ -14,7 +14,7 @@ const {
 const buildActiveAttendanceUserFilter = () => ({
   is_active: { $ne: false },
   is_attendance_exempt: { $ne: true },
-  employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác'] },
+  employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác', 'Tạm nghỉ', 'Tam nghi'] },
 });
 
 const buildDepartmentFilter = departmentId => (
@@ -306,7 +306,7 @@ const getPayroll = async (req, res) => {
 
     let userFilter = {
       is_active: { $ne: false },
-      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác'] }
+      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác', 'Tạm nghỉ', 'Tam nghi'] }
     };
     if (req.user.role === 'manager') userFilter.manager_id = req.user._id;
 
@@ -601,7 +601,7 @@ const getLeaderboard = async (req, res) => {
     let userFilter = {
       is_active: { $ne: false },
       is_attendance_exempt: { $ne: true },
-      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác'] }
+      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác', 'Tạm nghỉ', 'Tam nghi'] }
     };
     if (department_id && department_id !== 'all') {
       userFilter.$or = [

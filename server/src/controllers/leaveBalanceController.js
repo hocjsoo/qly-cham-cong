@@ -55,7 +55,7 @@ const getAllBalances = async (req, res) => {
     const year = parseInt(req.query.year) || new Date().getFullYear();
     const activeUserFilter = {
       is_active: { $ne: false },
-      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác'] }
+      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác', 'Tạm nghỉ', 'Tam nghi'] }
     };
     const userFilter = combineUserFilters(
       activeUserFilter,

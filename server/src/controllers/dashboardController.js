@@ -18,7 +18,7 @@ const getTodaySummary = async (req, res) => {
     const activeUserFilter = {
       is_active: { $ne: false },
       is_attendance_exempt: { $ne: true },
-      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác'] }
+      employment_status: { $nin: ['Đã nghỉ việc', 'Da nghi viec', 'Nghỉ ốm', 'Nghỉ thai sản', 'Khác', 'Tạm nghỉ', 'Tam nghi'] }
     };
     const userFilter = isLeaderRole(req.user)
       ? combineUserFilters(activeUserFilter, buildLeaderUserScope(req.user, { includeSelf: true }))

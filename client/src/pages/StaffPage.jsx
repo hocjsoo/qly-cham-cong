@@ -244,6 +244,8 @@ export default function StaffPage() {
   const normalizeStatus = (st) => {
     if (!st) return 'dang_lam_viec';
     const norm = normalizeStr(st);
+    // Tạm nghỉ phải xét TRƯỚC nhánh "đã nghỉ việc" — tránh "tam nghi viec" khớp nhầm vào "nghi viec"
+    if (norm.includes('tam nghi')) return 'tam_nghi';
     if (norm.includes('da nghi') || norm.includes('nghi viec') || norm.includes('resigned') || norm.includes('inactive')) return 'da_nghi_viec';
     if (norm.includes('nghi om')) return 'nghi_om';
     if (norm.includes('thai san')) return 'nghi_thai_san';
@@ -304,12 +306,14 @@ export default function StaffPage() {
       }
     }
 
-    // 4. Lọc theo Trạng Thái (Chuẩn hóa không dấu: Đang làm việc / Đã nghỉ việc / Nghỉ ốm / Nghỉ thai sản)
+    // 4. Lọc theo Trạng Thái (Chuẩn hóa không dấu: Đang làm việc / Tạm nghỉ / Đã nghỉ việc / Nghỉ ốm / Nghỉ thai sản)
     let matchStatus = true;
     if (filterStatus) {
       const userNormStatus = normalizeStatus(s.employment_status);
       if (filterStatus === 'Dang lam viec') {
         matchStatus = userNormStatus === 'dang_lam_viec' && s.is_active !== false;
+      } else if (filterStatus === 'Tam nghi') {
+        matchStatus = userNormStatus === 'tam_nghi' && s.is_active !== false;
       } else if (filterStatus === 'Da nghi viec') {
         matchStatus = userNormStatus === 'da_nghi_viec' || s.is_active === false;
       } else if (filterStatus === 'Nghi om') {
@@ -493,6 +497,8 @@ export default function StaffPage() {
 
   const activeCount = staff.filter(s => normalizeStatus(s.employment_status) === 'dang_lam_viec' && s.is_active !== false).length;
   const resignedCount = staff.filter(s => normalizeStatus(s.employment_status) === 'da_nghi_viec' || s.is_active === false).length;
+  // Tạm nghỉ: vẫn còn làm việc nhưng tạm thời không đi làm (tài khoản bị khóa thì đã tính vào "đã nghỉ việc")
+  const tempRestCount = staff.filter(s => normalizeStatus(s.employment_status) === 'tam_nghi' && s.is_active !== false).length;
   const sickCount = staff.filter(s => normalizeStatus(s.employment_status) === 'nghi_om').length;
   const matCount = staff.filter(s => normalizeStatus(s.employment_status) === 'nghi_thai_san').length;
 
@@ -522,7 +528,7 @@ export default function StaffPage() {
           <div>
             <div className="header__title">Nhân viên</div>
             <div className="header__subtitle">
-              {activeCount} đang làm việc · {resignedCount > 0 ? `${resignedCount} đã nghỉ · ` : ''}{depts.length} phòng ban
+              {activeCount} đang làm việc · {tempRestCount > 0 ? `${tempRestCount} tạm nghỉ · ` : ''}{resignedCount > 0 ? `${resignedCount} đã nghỉ · ` : ''}{depts.length} phòng ban
             </div>
           </div>
           <div className="page-header-actions" style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
@@ -635,6 +641,7 @@ export default function StaffPage() {
             <select className="form-input" style={{ width: 'auto', padding: '6px 8px', fontSize: '12px', flexShrink: 0, fontWeight: filterStatus ? 700 : 500 }} value={filterStatus} onChange={e => setFilterStatus(e.target.value)}>
               <option value="">📌 Trạng thái: Tất cả ({staff.length})</option>
               <option value="Dang lam viec">🟢 Đang làm việc ({activeCount})</option>
+              <option value="Tam nghi">🟠 Tạm nghỉ ({tempRestCount})</option>
               <option value="Da nghi viec">⚪ Đã nghỉ việc ({resignedCount})</option>
               {sickCount > 0 && <option value="Nghi om">🟡 Nghỉ ốm ({sickCount})</option>}
               {matCount > 0 && <option value="Nghi thai san">🔵 Nghỉ thai sản ({matCount})</option>}
@@ -714,7 +721,7 @@ export default function StaffPage() {
               const roleCfg = ROLE_LABELS[u.role] || ROLE_LABELS.staff;
               const deptName = u.department_id?.name || depts.find(d => d._id === u.department_id)?.name || '—';
               const isInactive = u.is_active === false;
-              const empStatusColor = { 'Dang lam viec': 'badge--success', 'Da nghi viec': 'badge--neutral', 'Nghi om': 'badge--warning', 'Nghi thai san': 'badge--info', 'Khac': 'badge--neutral' }[u.employment_status] || 'badge--neutral';
+              const empStatusColor = { 'Dang lam viec': 'badge--success', 'Da nghi viec': 'badge--neutral', 'Tạm nghỉ': 'badge--warning', 'Tam nghi': 'badge--warning', 'Nghi om': 'badge--warning', 'Nghi thai san': 'badge--info', 'Khac': 'badge--neutral' }[u.employment_status] || 'badge--neutral';
 
               return (
                 <div

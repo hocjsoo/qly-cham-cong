@@ -128,6 +128,7 @@ export default function StaffFormModal({
             <select className="form-select" value={form.employment_status} onChange={e => setForm({ ...form, employment_status: e.target.value })}>
               <option value="Dang lam viec">Đang làm việc</option>
               <option value="Da nghi viec">Đã nghỉ việc</option>
+              <option value="Tạm nghỉ">🟠 Tạm nghỉ</option>
               <option value="Nghi om">Nghỉ ốm</option>
               <option value="Nghi thai san">Nghỉ thai sản</option>
               <option value="Khac">Khác</option>
