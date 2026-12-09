@@ -2,7 +2,7 @@
 const express = require('express');
 const router = express.Router();
 const {
-  getMyRequests, getRequestAttachment, createRequest, getPendingRequests, approveRequest, rejectRequest, revertRequest, deleteRequest
+  getMyRequests, getRequestAttachment, createRequest, getPendingRequests, getCompanyRequests, approveRequest, rejectRequest, revertRequest, deleteRequest
 } = require('../controllers/requestController');
 const authMiddleware = require('../middlewares/authMiddleware');
 const { requireRole } = require('../middlewares/roleMiddleware');
@@ -18,6 +18,10 @@ router.post('/', createRequest);
 
 // GET /api/requests/pending - Đơn chờ duyệt [Leader, Admin]
 router.get('/pending', requireRole('admin', 'manager'), getPendingRequests);
+
+// GET /api/requests/company - Bảng đơn đã duyệt công khai toàn công ty (mọi nhân sự)
+// Lý do nhạy cảm (ốm/thai sản/việc riêng/không lương) được ẩn ở controller.
+router.get('/company', getCompanyRequests);
 
 // Ảnh minh chứng được tải theo nhu cầu, không nhúng vào payload danh sách
 router.get('/:id/attachment', getRequestAttachment);

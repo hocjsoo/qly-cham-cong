@@ -16,6 +16,7 @@ const runAttendanceTests = require('./unit/attendance.test');
 const runRoleTests = require('./unit/roleMiddleware.test');
 const runAuthorizationScopeTests = require('./unit/authorizationScope.test');
 const runEmploymentStatusTests = require('./unit/employmentStatus.test');
+const runCompanyRequestsPrivacyTests = require('./unit/companyRequestsPrivacy.test');
 const runTimesheetTests = require('./unit/timesheetLock.test');
 const runRequestTests = require('./unit/requestWorkflow.test');
 const runDeviceFraudTests = require('./unit/deviceFingerprint.test');
@@ -112,6 +113,7 @@ async function runAllTests() {
     runRoleTests(assert);
     runAuthorizationScopeTests(assert);
     runEmploymentStatusTests(assert);
+    await runCompanyRequestsPrivacyTests(assert);
     runTimesheetTests(assert);
     runRequestTests(assert);
     runDeviceFraudTests(assert);

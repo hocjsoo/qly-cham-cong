@@ -455,6 +455,92 @@ const getPendingRequests = async (req, res) => {
   }
 };
 
+// GET /api/requests/company — Bảng đơn công khai toàn công ty (mọi nhân sự đã đăng nhập)
+// Quyết định 09/12/2026: công khai để minh bạch công/đơn của nhau, nhưng KHÔNG lộ:
+//  - Lý do chi tiết của đơn nhạy cảm (nghỉ ốm, thai sản, việc riêng, không lương)
+//  - Ảnh minh chứng, thông tin xe, snapshot, toạ độ
+const COMPANY_SENSITIVE_TYPES = ['sick_leave', 'maternity_leave', 'special_leave', 'unpaid_leave'];
+
+const getCompanyRequests = async (req, res) => {
+  try {
+    const monthParam = /^\d{4}-\d{2}$/.test(String(req.query.month || ''))
+      ? String(req.query.month)
+      : getVnToday().slice(0, 7);
+
+    const filter = {
+      // Chỉ đơn đã duyệt mới lên bảng công khai (đơn chờ/từ chối vẫn riêng tư)
+      status: 'approved',
+      start_date: { $regex: `^${monthParam}` },
+    };
+    if (req.query.type) filter.type = String(req.query.type);
+
+    const pagination = getRequestPagination(req.query);
+    const requestQuery = Request.find(filter)
+      .populate({
+        path: 'user_id',
+        select: 'full_name avatar_url employee_code position department_id',
+        populate: { path: 'department_id', select: 'name' },
+      })
+      .sort({ start_date: -1, created_at: -1 });
+
+    if (pagination.enabled) {
+      requestQuery.skip(pagination.skip).limit(pagination.limit);
+    }
+
+    const [requests, total] = await Promise.all([
+      requestQuery,
+      pagination.enabled ? Request.countDocuments(filter) : Promise.resolve(0),
+    ]);
+
+    const items = requests.map((request) => {
+      const obj = request.toObject ? request.toObject() : request;
+      const isSensitive = COMPANY_SENSITIVE_TYPES.includes(obj.type);
+      const reasonCategoryMeta = obj.reason_category
+        ? (REQUEST_TYPES[obj.type]?.reasonCategories || {})[obj.reason_category]
+        : null;
+
+      return {
+        id: obj._id,
+        _id: obj._id,
+        user_id: obj.user_id?._id || obj.user_id || null,
+        user_name: obj.user_id?.full_name || 'Nhân viên',
+        user_avatar: obj.user_id?.avatar_url || null,
+        user_code: obj.user_id?.employee_code || null,
+        position: obj.user_id?.position || null,
+        department_name: obj.user_id?.department_id?.name || null,
+        type: obj.type,
+        type_label: TYPE_LABELS[obj.type] || obj.type,
+        start_date: obj.start_date,
+        end_date: obj.end_date || obj.start_date,
+        start_time: obj.start_time || null,
+        end_time: obj.end_time || null,
+        status: obj.status,
+        approved_at: obj.approved_at || null,
+        // Lý do: chỉ hiện với đơn không nhạy cảm
+        reason: isSensitive ? null : (obj.reason || null),
+        reason_hidden: isSensitive,
+        // Lý do cụ thể (hỷ/tang, thai sản...) luôn ẩn trên bảng công khai
+        reason_category_label: isSensitive ? null : (reasonCategoryMeta?.label || null),
+        project_name: (obj.type === 'business_trip' || obj.type === 'foreign_trip') ? (obj.project_name || null) : null,
+      };
+    });
+
+    if (!pagination.enabled) return res.json(items);
+    return res.json({
+      requests: items,
+      pagination: {
+        page: pagination.page,
+        limit: pagination.limit,
+        total,
+        totalPages: Math.max(1, Math.ceil(total / pagination.limit)),
+      },
+    });
+  } catch (error) {
+    console.error('GetCompanyRequests error:', error);
+    res.status(500).json({ error: 'Lỗi lấy bảng đơn công khai.' });
+  }
+};
+
 // GET /api/requests/:id/attachment - Chỉ tải ảnh lớn khi người dùng yêu cầu xem
 const getRequestAttachment = async (req, res) => {
   try {
@@ -1546,6 +1632,7 @@ module.exports = {
   getRequestAttachment,
   createRequest,
   getPendingRequests,
+  getCompanyRequests,
   approveRequest,
   rejectRequest,
   revertRequest,

@@ -308,7 +308,7 @@ export default function RequestsPage() {
   const isAdmin = user?.role === 'admin';
   const isManager = user?.role === 'admin' || user?.role === 'manager' || user?.role === 'leader';
 
-  // 3 Primary Tabs: 'mine' | 'pending' | 'history' (plus 'flagged' for managers)
+  // 3 Primary Tabs: 'mine' | 'pending' | 'history' (plus 'flagged' for managers, 'company' cho mọi người)
   const [tab, setTab] = useState(
     isManager && initialTab === 'flagged' ? 'flagged' :
     isManager && initialTab === 'pending' ? 'pending' :
@@ -317,6 +317,9 @@ export default function RequestsPage() {
 
   const [mineList, setMineList] = useState([]);
   const [pendingList, setPendingList] = useState([]);
+  // Bảng đơn công khai (mọi nhân sự đều xem được đơn ĐÃ DUYỆT của nhau)
+  const [companyList, setCompanyList] = useState([]);
+  const companyControllerRef = useRef(null);
   const [projects, setProjects] = useState([]);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const projectsLoadedAtRef = useRef(0);
@@ -698,6 +701,29 @@ export default function RequestsPage() {
   }, [fetchSelfiePhoto, tab, flaggedList]);
 
   // Flagged Attendance loader
+  // Bảng đơn công khai toàn công ty — chỉ đơn ĐÃ DUYỆT, lý do nhạy cảm đã được server ẩn
+  const fetchCompanyRequests = useCallback(async () => {
+    companyControllerRef.current?.abort();
+    const controller = new AbortController();
+    companyControllerRef.current = controller;
+    try {
+      const month = monthFilter || new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' }).slice(0, 7);
+      const params = new URLSearchParams({ month });
+      if (typeFilter !== 'all') params.set('type', typeFilter);
+      const { data } = await api.get(`/requests/company?${params}`, { signal: controller.signal });
+      if (controller.signal.aborted) return;
+      setCompanyList(Array.isArray(data) ? data : (data?.requests || []));
+    } catch (err) {
+      if (!controller.signal.aborted) toast.error(err?.response?.data?.error || 'Lỗi tải bảng đơn công khai');
+    }
+  }, [monthFilter, typeFilter]);
+
+  useEffect(() => {
+    // Nạp đơn đồng nghiệp đã duyệt để hiện chung trong tab "Đơn của tôi"
+    if (tab === 'mine') fetchCompanyRequests();
+    return () => companyControllerRef.current?.abort();
+  }, [fetchCompanyRequests, tab]);
+
   const fetchFlagged = useCallback(async (targetStatus) => {
     flaggedControllerRef.current?.abort();
     const controller = new AbortController();
@@ -1076,11 +1102,16 @@ export default function RequestsPage() {
 
   // Filtered requests list
   const currentBaseList = useMemo(() => {
-    if (tab === 'mine') return mineList;
+    if (tab === 'mine') {
+      // Gộp đơn của mình + đơn ĐÃ DUYỆT của đồng nghiệp trong tháng (server đã ẩn lý do nhạy cảm)
+      const mineIds = new Set(mineList.map(r => String(r.id || r._id)));
+      const others = (companyList || []).filter(r => !mineIds.has(String(r.id || r._id)));
+      return [...mineList, ...others].sort((a, b) => String(b.start_date || '').localeCompare(String(a.start_date || '')));
+    }
     if (tab === 'pending') return pendingList.filter(r => r.status === 'pending');
     if (tab === 'history') return pendingList.filter(r => r.status !== 'pending');
     return [];
-  }, [tab, mineList, pendingList]);
+  }, [tab, mineList, pendingList, companyList]);
 
   const filteredRequests = useMemo(() => {
     return currentBaseList.filter(r => {
@@ -1452,7 +1483,8 @@ export default function RequestsPage() {
                   const typeCfg = TYPE_CONFIG[r.type] || TYPE_CONFIG.other;
                   const statusCfg = STATUS_CONFIG[r.status] || STATUS_CONFIG.pending;
                   const displayName = r.user_name || user?.full_name || 'Nhân viên';
-                  const isOwner = r.user_id === user?._id || r.user_id?._id === user?._id || tab === 'mine';
+                  // Chỉ đơn của chính mình mới có quyền hủy (bảng công khai gộp chung danh sách)
+                  const isOwner = r.user_id === user?._id || r.user_id?._id === user?._id;
                   const canManage = isManager && (isAdmin || r.user_id?.role !== 'admin');
 
                   return (
@@ -1505,10 +1537,16 @@ export default function RequestsPage() {
                         </div>
                       )}
 
-                      {/* Reason Description */}
-                      <div style={{ fontSize: '13px', color: 'var(--text)', fontWeight: 500, margin: '6px 0 8px 0', lineHeight: 1.5, background: 'var(--bg-raised)', padding: '8px 12px', borderRadius: '8px' }}>
-                        💬 "{r.reason}"
-                      </div>
+                      {/* Reason Description — đơn nhạy cảm của đồng nghiệp bị server ẩn lý do */}
+                      {r.reason_hidden ? (
+                        <div style={{ fontSize: '12.5px', color: 'var(--text-muted)', fontStyle: 'italic', margin: '6px 0 8px 0', background: 'var(--bg-raised)', padding: '8px 12px', borderRadius: '8px' }}>
+                          🔒 Lý do được bảo mật
+                        </div>
+                      ) : r.reason ? (
+                        <div style={{ fontSize: '13px', color: 'var(--text)', fontWeight: 500, margin: '6px 0 8px 0', lineHeight: 1.5, background: 'var(--bg-raised)', padding: '8px 12px', borderRadius: '8px' }}>
+                          💬 "{r.reason}"
+                        </div>
+                      ) : null}
 
                       {/* Lý do cụ thể VR/TS + badge cảnh báo thời hạn (không chặn duyệt) */}
                       {(r.reason_category_label || r.out_of_explanation_window || r.late_notice) && (
@@ -1613,14 +1651,14 @@ export default function RequestsPage() {
 
                         {/* Delete Action */}
                         <div>
-                          {(isManager || (isOwner && r.status === 'pending')) && (
+                          {(isOwner || (isManager && tab !== 'mine')) && (
                             <button
                               onClick={() => handleDelete(r)}
                               className="btn btn--ghost"
                               style={{ padding: '6px 10px', fontSize: '11.5px', color: 'var(--red)' }}
                               title="Xóa đơn này"
                             >
-                              <Trash2 size={13} /> {tab === 'mine' ? 'Hủy đơn' : 'Xóa'}
+                              <Trash2 size={13} /> {isOwner ? 'Hủy đơn' : 'Xóa'}
                             </button>
                           )}
                         </div>
