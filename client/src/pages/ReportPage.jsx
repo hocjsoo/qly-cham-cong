@@ -1070,10 +1070,22 @@ export default function ReportPage() {
                 );
               };
 
-              const renderDaySymbol = (symbol, isWeekend, otHours = 0) => {
+              // Ký hiệu dạng công (x, 0,75x, 0,5x...) hiển thị theo GIỜ THỰC TẾ (yêu cầu khách 10/12/2026);
+              // các ký hiệu nghỉ/công tác (P, O, KL, L, CT1, CT2, WFH, VR, TS, NB) giữ nguyên.
+              const isWorkSymbol = symbol => /^(x|1\.0x|\d+[.,]\d+x)$/i.test(String(symbol || ''));
+              const formatHoursLabel = hours => {
+                const num = Number(hours);
+                if (!Number.isFinite(num) || num <= 0) return null;
+                const rounded = Math.round(num * 100) / 100;
+                return `${rounded}h`;
+              };
+
+              const renderDaySymbol = (symbol, isWeekend, otHours = 0, totalHours = 0) => {
                 const numOt = Number(otHours) || 0;
                 const hasOt = numOt > 0;
                 const isBlank = !symbol || symbol === '—';
+                const hoursLabel = isWorkSymbol(symbol) ? formatHoursLabel(totalHours) : null;
+                const displayText = hoursLabel || symbol;
 
                 if (isWeekend && isBlank && !hasOt) return null;
 
@@ -1117,7 +1129,7 @@ export default function ReportPage() {
                     className={`timesheet-day-symbol${hasOt ? ' has-ot' : ''}`}
                     style={{ background: bg, color, position: 'relative' }}
                   >
-                    {isBlank ? '—' : symbol}
+                    {isBlank ? '—' : displayText}
                     {hasOt && (
                       <span className="timesheet-ot-marker" title={`Tăng ca OT: ${numOt}h`}>
                         🔥{numOt}h
@@ -1304,7 +1316,7 @@ export default function ReportPage() {
                                       aria-label={`${r.full_name}, ngày ${headerDay.day}: ${daySymbol || (isSunday ? 'Chủ nhật' : 'Trống')}${dayData?.ot_hours > 0 ? `, tăng ca ${dayData.ot_hours} giờ` : ''}`}
                                     >
                                       <span>{headerDay.weekday}<small>{String(headerDay.day).padStart(2, '0')}</small></span>
-                                      <b>{renderDaySymbol(daySymbol, isSunday, dayData?.ot_hours)}</b>
+                                      <b>{renderDaySymbol(daySymbol, isSunday, dayData?.ot_hours, dayData?.total_hours)}</b>
                                     </button>
                                   );
                                 })}
@@ -1900,7 +1912,7 @@ export default function ReportPage() {
                                       }}
                                       title={isSun && !d.ot_hours && !daySymbol ? `${d.dateStr} (${r.full_name}): Chủ nhật để trống` : `${d.dateStr} (${r.full_name}): [${daySymbol || (isSun ? 'Chủ nhật' : '—')}]${isHol ? ` · 🏖️ Nghỉ Lễ: ${hdObj?.holidayName || 'Ngày lễ'}` : ''}${d.is_late ? ` · ⚠️ Muộn ${d.late_minutes}p` : ''}${d.is_early_leave ? ` · 🚪 Về sớm ${d.early_minutes}p` : ''}${d.ot_hours > 0 ? ` · 🔥 OT ${d.ot_hours}h` : ''}${d.check_in_time ? ` (${d.check_in_time} ➔ ${d.check_out_time || '?'}${d.is_overnight ? ' 🌙 Hôm sau' : ''})` : ''}${isAdmin ? ' — Bấm để xem/sửa' : ' — Bấm để xem'}`}
                                     >
-                                      {renderDaySymbol(daySymbol, isSun, d.ot_hours)}
+                                      {renderDaySymbol(daySymbol, isSun, d.ot_hours, d.total_hours)}
                                     </button>
                                   </td>
                                 );
