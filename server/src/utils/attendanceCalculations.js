@@ -29,6 +29,37 @@ const buildVnThreshold = (date, clockTime, fallback = '18:30') => {
   return new Date(`${dateStr}T${normalizedTime}:00${VN_OFFSET}`);
 };
 
+// Giờ nghỉ trưa mặc định theo Quy chế ET-HR-2027 Đ.5 (khách chốt 11/12/2026):
+// "Mặc định trừ hộ a 1,5h nghỉ trưa (12h30-14h)" — trừ khỏi TỔNG GIỜ LÀM VIỆC hiển thị.
+// Giờ tối ở lại vẫn để giờ thực, Admin xác nhận sau (không tự trừ, không tự duyệt).
+const DEFAULT_LUNCH_BREAK = Object.freeze({ start: '12:30', end: '14:00' });
+
+// Số phút giao nhau giữa [check-in, check-out] và khung nghỉ trưa của ngày check-in
+const calculateLunchOverlapMinutes = (checkInDate, checkOutDate, lunchStart = DEFAULT_LUNCH_BREAK.start, lunchEnd = DEFAULT_LUNCH_BREAK.end) => {
+  const checkIn = new Date(checkInDate);
+  const checkOut = new Date(checkOutDate);
+  if (Number.isNaN(checkIn.getTime()) || Number.isNaN(checkOut.getTime()) || checkOut <= checkIn) return 0;
+
+  const start = buildVnThreshold(checkIn, lunchStart, DEFAULT_LUNCH_BREAK.start);
+  const end = buildVnThreshold(checkIn, lunchEnd, DEFAULT_LUNCH_BREAK.end);
+  if (!start || !end || end <= start) return 0;
+
+  const from = Math.max(checkIn.getTime(), start.getTime());
+  const to = Math.min(checkOut.getTime(), end.getTime());
+  return to > from ? Math.round((to - from) / (1000 * 60)) : 0;
+};
+
+// Tổng giờ làm việc = (ra − vào) − giờ nghỉ trưa thực tế nằm trong ca
+const calculateNetTotalHours = (checkInDate, checkOutDate, options = {}) => {
+  const { precision = 1, lunchStart = DEFAULT_LUNCH_BREAK.start, lunchEnd = DEFAULT_LUNCH_BREAK.end, deductLunch = true } = options;
+  const rawHours = calculateRawTotalHours(checkInDate, checkOutDate, null);
+  if (!deductLunch) return Number(rawHours.toFixed(precision));
+
+  const lunchMinutes = calculateLunchOverlapMinutes(checkInDate, checkOutDate, lunchStart, lunchEnd);
+  const netHours = Math.max(0, rawHours - lunchMinutes / 60);
+  return Number(netHours.toFixed(precision));
+};
+
 const calculateRawTotalHours = (checkInDate, checkOutDate, precision = null) => {
   const checkIn = new Date(checkInDate);
   const checkOut = new Date(checkOutDate);
@@ -62,7 +93,7 @@ const calculateOT = (checkInDate, checkOutDate, otStartTime = '18:30', precision
 const calculateAttendanceMetrics = (
   checkInDate,
   checkOutDate,
-  { workEndTime = '18:30', otStartTime = '18:30', totalPrecision = 1 } = {}
+  { workEndTime = '18:30', otStartTime = '18:30', totalPrecision = 1, lunchStart = DEFAULT_LUNCH_BREAK.start, lunchEnd = DEFAULT_LUNCH_BREAK.end, deductLunch = true } = {}
 ) => {
   const checkIn = new Date(checkInDate);
   const checkOut = new Date(checkOutDate);
@@ -72,7 +103,8 @@ const calculateAttendanceMetrics = (
   const isEarlyLeave = Boolean(!isOvernight && isValidCheckOut && workEndThreshold && checkOut < workEndThreshold);
 
   return {
-    totalHours: calculateRawTotalHours(checkIn, checkOut, totalPrecision),
+    // Tổng giờ làm = (ra − vào) − nghỉ trưa thực tế trong ca (mặc định 12:30–14:00)
+    totalHours: calculateNetTotalHours(checkIn, checkOut, { precision: totalPrecision, lunchStart, lunchEnd, deductLunch }),
     otHours: calculateOT(checkIn, checkOut, otStartTime),
     isEarlyLeave,
     earlyMinutes: isEarlyLeave
@@ -174,6 +206,9 @@ module.exports = {
   normalizeClockTime,
   buildVnThreshold,
   calculateRawTotalHours,
+  calculateLunchOverlapMinutes,
+  calculateNetTotalHours,
+  DEFAULT_LUNCH_BREAK,
   calculateOT,
   calculateAttendanceMetrics,
   calculateWorkedWorkUnits,

@@ -846,6 +846,8 @@ const approveRequest = async (req, res) => {
             const metrics = calculateAttendanceMetrics(att.check_in_time, checkOutDate, {
               workEndTime,
               otStartTime,
+              lunchStart: systemSetting.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart,
+              lunchEnd: systemSetting.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd,
             });
             att.total_hours = metrics.totalHours;
             att.ot_hours = metrics.otHours;

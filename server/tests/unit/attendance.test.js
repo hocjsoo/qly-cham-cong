@@ -11,7 +11,7 @@ const {
   calculateRawTotalHours,
   calculateAttendanceMetrics,
 } = require('../../src/controllers/attendanceController');
-const { calculateWorkedWorkUnits } = require('../../src/utils/attendanceCalculations');
+const { calculateWorkedWorkUnits, calculateNetTotalHours } = require('../../src/utils/attendanceCalculations');
 
 function runAttendanceTests(assert) {
   console.log('\n⏰ [TEST SUITE: ATTENDANCE RULES, GIỜ LÀM THỰC TẾ & OT (MUỘN KHÔNG TRỪ NẾU ĐỦ 8H)]');
@@ -94,6 +94,26 @@ function runAttendanceTests(assert) {
     'TC-ATT-08.4b: notes có [1,5x] -> phát hiện đã override');
   assert(hasExplicitSymbolOverride('Cách VP: 120m | IP: 1.2.3.4') === false,
     'TC-ATT-08.4c: notes thường -> không chặn tính công tự động');
+
+  // TC-ATT-08.11 [11/12/2026]: Tổng giờ làm MẶC ĐỊNH trừ 1,5h nghỉ trưa (12:30–14:00)
+  // Khách chốt: "Mặc định trừ hộ a 1,5h nghỉ trưa (12h30-14h)"; giờ tối để nguyên, Admin xác nhận sau.
+  const netHours = (inT, outT) => calculateNetTotalHours(
+    `2026-12-10T${inT}:00+07:00`, `2026-12-10T${outT}:00+07:00`, { precision: 1 }
+  );
+  assert(netHours('09:00', '18:30') === 8.0,
+    'TC-ATT-08.11a: 09:00→18:30 = 9,5h thô − 1,5h trưa = 8.0h');
+  assert(netHours('08:41', '18:30') === 8.3,
+    'TC-ATT-08.11b: Ca thực tế 08:41→18:30 (ảnh 10/12) = 9,8h thô − 1,5h trưa = 8.3h');
+  assert(netHours('09:00', '12:00') === 3.0,
+    'TC-ATT-08.11c: Buổi sáng 09:00→12:00 chưa chạm giờ trưa -> không trừ');
+  assert(netHours('14:00', '18:30') === 4.5,
+    'TC-ATT-08.11d: Buổi chiều 14:00→18:30 -> không trừ vì bắt đầu đúng sau nghỉ trưa');
+  assert(netHours('12:45', '14:15') === 0.3,
+    'TC-ATT-08.11e: Chỉ có mặt trong giờ trưa (12:45→14:15) -> 0,25h chiều = 0.3h (làm tròn 1 số lẻ)');
+  assert(netHours('09:00', '22:00') === 11.5,
+    'TC-ATT-08.11f: 09:00→22:00 = 13h thô − 1,5h trưa = 11.5h (giờ tối giữ thực)');
+  assert(calculateNetTotalHours('2026-12-10T09:00:00+07:00', '2026-12-10T18:30:00+07:00', { precision: 1, deductLunch: false }) === 9.5,
+    'TC-ATT-08.11g: deductLunch=false -> trả về giờ thô (dùng khi cần đối chiếu)');
 
   // TC-ATT-09: Chuyển đổi chuẩn xác từ UTC Server sang Giờ Việt Nam (+07:00)
   // 09:26:00 VN (+07:00) = 02:26:00.000Z

@@ -92,10 +92,11 @@ async function runOvernightShiftAndOtTests(assert) {
     metrics01.isEarlyLeave === false && metrics01.earlyMinutes === 0,
     'TC-ON-01.2: Không bị tính về sớm khi checkout sau nửa đêm'
   );
-  // Tổng thời gian: 09:28 -> 00:33 = 905 phút = 15.1 giờ (độ chính xác 1 số thập phân mặc định cho totalHours)
+  // Tổng thời gian: 09:28 -> 00:33 = 905 phút = 15.1 giờ, TRỪ 1,5h nghỉ trưa (12:30–14:00) = 13.6h
+  // (khách chốt 11/12/2026: "Mặc định trừ hộ a 1,5h nghỉ trưa")
   assert(
-    metrics01.totalHours === 15.1,
-    'TC-ON-01.3: Tính chính xác tổng giờ làm việc xuyên ngày theo phút (15.1h)'
+    metrics01.totalHours === 13.6,
+    'TC-ON-01.3: Tổng giờ làm xuyên ngày trừ nghỉ trưa = 13.6h (15.1h thô − 1.5h)'
   );
   // OT tính từ 18:30 ngày 01/09 -> 00:33 ngày 02/09 = 363 phút = 6.05 giờ (không bị làm tròn mất 0.05h)
   assert(
@@ -668,9 +669,9 @@ async function runOvernightShiftAndOtTests(assert) {
     assert(
       resOverrideOvernight.status === 200 &&
       resOverrideOvernight.body.attendance?.is_overnight === true &&
-      resOverrideOvernight.body.attendance?.total_hours === 15.1 &&
+      resOverrideOvernight.body.attendance?.total_hours === 13.6 &&
       resOverrideOvernight.body.attendance?.ot_hours_proposed === 6.05,
-      "TC-ON-15: PUT /api/attendance/override/:id - Sửa giờ checkout sang hôm sau (+1 ngày) tính đúng 15.1h làm và 6.05h OT xuyên đêm"
+      "TC-ON-15: Override giờ checkout sang hôm sau → 13.6h làm (đã trừ 1,5h trưa) và 6.05h OT xuyên đêm"
     );
 
     // (Bàn tròn 17: Attendance.findOne đã restore trong khối RT17; finally dưới vẫn về gốc)

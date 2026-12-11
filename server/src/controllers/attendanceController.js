@@ -682,7 +682,12 @@ const checkOut = async (req, res) => {
     const otStartTime = settings?.ot_start_time || '18:30';
 
     const checkInTime = new Date(attendance.check_in_time);
-    const metrics = calculateAttendanceMetrics(checkInTime, now, { workEndTime, otStartTime });
+    const metrics = calculateAttendanceMetrics(checkInTime, now, {
+      workEndTime,
+      otStartTime,
+      lunchStart: settings?.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart,
+      lunchEnd: settings?.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd,
+    });
     const totalHours = metrics.totalHours;
     const otHours = metrics.otHours;
     const isOvernight = metrics.isOvernight;
@@ -1530,7 +1535,7 @@ const overrideAttendance = async (req, res) => {
 
     let settingsQuery = SystemSetting.findOne({ key: 'global' });
     if (settingsQuery && typeof settingsQuery.select === 'function') {
-      settingsQuery = settingsQuery.select('work_start_time work_end_time ot_start_time work_hours_per_day');
+      settingsQuery = settingsQuery.select('work_start_time work_end_time ot_start_time work_hours_per_day lunch_break_start lunch_break_end');
     }
     if (settingsQuery && typeof settingsQuery.lean === 'function') settingsQuery = settingsQuery.lean();
 
@@ -1631,6 +1636,8 @@ const overrideAttendance = async (req, res) => {
       const metrics = calculateAttendanceMetrics(attendance.check_in_time, attendance.check_out_time, {
         workEndTime: settings?.work_end_time || '18:30',
         otStartTime: settings?.ot_start_time || '18:30',
+        lunchStart: settings?.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart,
+        lunchEnd: settings?.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd,
       });
       attendance.total_hours = metrics.totalHours;
       attendance.is_early_leave = metrics.isEarlyLeave;
