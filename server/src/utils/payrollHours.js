@@ -3,6 +3,7 @@
 // Đ.13 (ban đêm 22:00–06:00). Mọi giờ làm tròn 0,25h theo brief §4B.
 
 const { SYMBOL_DAY_KIND } = require('./timesheetSymbol');
+const { workedMsInWindows } = require('./attendanceCalculations');
 
 const VN_OFFSET_MS = 7 * 60 * 60 * 1000; // Asia/Ho_Chi_Minh (UTC+7, không DST)
 const DAY_MINUTES = 1440;
@@ -124,12 +125,14 @@ const buildWorkInterval = (attendance, dateStr) => {
 
 // Giao của [start,end) với [windowStart,windowEnd). Khoảng làm việc được cắt về
 // [0, 1440) để phần trước 00:00 (thuộc ngày hôm trước) không bị tính hai lần.
+// Ủy quyền lõi ms duy nhất (workedMsInWindows) sau khi cắt [0,1440] như cũ.
 const overlapMinutes = (interval, windowStart, windowEnd) => {
   if (!interval || interval.start === null || interval.end === null) return 0;
-  if (!Number.isFinite(windowStart) || !Number.isFinite(windowEnd)) return 0;
-  const from = Math.max(interval.start, 0, windowStart);
-  const to = Math.min(interval.end, DAY_MINUTES, windowEnd);
-  return to > from ? to - from : 0;
+  return workedMsInWindows(
+    Math.max(interval.start, 0) * 60000,
+    Math.min(interval.end, DAY_MINUTES) * 60000,
+    [[windowStart * 60000, windowEnd * 60000]],
+  ) / 60000;
 };
 
 // Ca sáng [work_start, lunch_start], ca chiều [lunch_end, work_end]

@@ -494,7 +494,7 @@ async function runOvernightShiftAndOtTests(assert) {
       routeHealUpdate = { query, update };
       return Promise.resolve({ ...unclosedShift14, check_out_time: update.$set.check_out_time });
     };
-    Request.create = async (doc) => { routeHealRequest = doc; return doc; };
+    Request.create = async (doc) => { routeHealRequest = Array.isArray(doc) ? doc[0] : doc; return routeHealRequest; };
     User.find = () => Promise.resolve([]);
     OfficeLocation.find = () => Promise.resolve([]);
     Attendance.create = async (doc) => ({ _id: new mongoose.Types.ObjectId(), ...doc });
@@ -538,7 +538,7 @@ async function runOvernightShiftAndOtTests(assert) {
       healUpdateArg = { q, upd };
       return Promise.resolve({ ...dayShift, check_out_time: new Date('2026-09-08T18:30:00+07:00') });
     };
-    Request.create = (doc) => { healRequestDoc = doc; return Promise.resolve(doc); };
+    Request.create = (doc) => { healRequestDoc = Array.isArray(doc) ? doc[0] : doc; return Promise.resolve(healRequestDoc); };
     User.find = () => Promise.resolve([]);
 
     const outcomeHealed = await healUnclosedShiftForCheckin({ ...dayShift }, healNow);

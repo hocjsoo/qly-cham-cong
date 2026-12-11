@@ -1,10 +1,17 @@
 // controllers/projectController.js - CRUD Quản Lý Dự Án / Công Trình (ET Architects)
 const Project = require('../models/Project');
+const { escapeRegex, asString } = require('../utils/inputGuards');
 
 // GET /api/projects
 const getProjects = async (req, res) => {
   try {
     const { active_only, search, category, status, sort, my_only, compact } = req.query;
+    // BE2-2: field vào filter phải là string; object ({$gt:''}) -> 400 thay vì match-all/500
+    for (const [fieldName, fieldValue] of [['search', search], ['category', category], ['status', status]]) {
+      if (fieldValue !== undefined && asString(fieldValue) === null) {
+        return res.status(400).json({ error: `Tham số ${fieldName} không hợp lệ.` });
+      }
+    }
     let filter = { is_active: { $ne: false } };
 
     if (active_only === 'true') {
@@ -17,7 +24,7 @@ const getProjects = async (req, res) => {
       filter.status = status;
     }
     if (search && search.trim()) {
-      const q = search.trim();
+      const q = escapeRegex(search.trim());
       filter.$or = [
         { name: { $regex: q, $options: 'i' } },
         { code: { $regex: q, $options: 'i' } },
@@ -33,16 +40,8 @@ const getProjects = async (req, res) => {
         { members: req.user._id },
         { pm_id: req.user._id },
       ];
-      // Chỉ dùng pm_name đầy đủ (exact match) cho dữ liệu dự án cũ khi pm_id chưa được gán
-      if (req.user.full_name) {
-        const cleanName = req.user.full_name.trim().replace(/[-[\]{}()*+?.,\\^$|#\s]/g, '\\$&');
-        userConditions.push({
-          $and: [
-            { $or: [{ pm_id: null }, { pm_id: { $exists: false } }] },
-            { pm_name: { $regex: `^${cleanName}$`, $options: 'i' } }
-          ]
-        });
-      }
+      // SE-8: bỏ fallback khớp pm_name theo tên — hai nhân sự trùng tên sẽ lẫn quyền PM của nhau.
+      // Dữ liệu cũ thiếu pm_id không tự map theo tên nữa: PM phải được gán pm_id thủ công trong dữ liệu.
 
       if (filter.$or) {
         const searchOr = filter.$or;
@@ -90,8 +89,15 @@ const getProjects = async (req, res) => {
 const createProject = async (req, res) => {
   const { name, code, category, sub_project, avatar_url, address, client_name, pm_id, pm_name, note, status, members, deadline, start_date, progress } = req.body;
 
-  if (!name || !name.trim()) {
+  // BE2-2/F2: name phải là string; object -> 400 trước khi .trim() (ngoài try)
+  if (typeof name !== 'string' || !name.trim()) {
     return res.status(400).json({ error: 'Tên dự án là bắt buộc.' });
+  }
+  // BE2-2 residual: field phụ dạng chuỗi cũng ép string -> 400 thay vì 500 khi .trim()
+  for (const [fieldName, fieldValue] of Object.entries({ code, sub_project, address, client_name, pm_name, note })) {
+    if (fieldValue != null && typeof fieldValue !== 'string') {
+      return res.status(400).json({ error: `Trường ${fieldName} không hợp lệ.` });
+    }
   }
 
   try {
@@ -134,10 +140,9 @@ const updateProject = async (req, res) => {
       return res.status(404).json({ error: 'Không tìm thấy dự án.' });
     }
 
-    // Phân quyền: Chỉ Admin hoặc PM phụ trách dự án mới có quyền sửa
+    // Phân quyền: Chỉ Admin hoặc PM (khớp pm_id) mới có quyền sửa — không còn khớp theo pm_name
     const isAdmin = req.user.role === 'admin';
-    const isPM = (project.pm_id && project.pm_id.toString() === req.user._id.toString()) ||
-                 (project.pm_name && req.user.full_name && project.pm_name.trim().toLowerCase() === req.user.full_name.trim().toLowerCase());
+    const isPM = Boolean(project.pm_id && project.pm_id.toString() === req.user._id.toString());
 
     if (!isAdmin && !isPM) {
       return res.status(403).json({ error: 'Chỉ Admin hoặc PM phụ trách dự án này mới có quyền chỉnh sửa thông tin dự án.' });

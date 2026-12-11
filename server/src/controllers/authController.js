@@ -39,7 +39,8 @@ const buildOtpRequestPayload = message => ({
 // POST /api/auth/login
 const login = async (req, res) => {
   const { email, password } = req.body;
-  if (!email || !password) {
+  // BE2-2: chặn NoSQL injection object vào email/password ({$gt:''}) -> 400 thay vì 500/match-all
+  if (typeof email !== 'string' || typeof password !== 'string' || !email || !password) {
     return res.status(400).json({ error: 'Email và mật khẩu không được để trống.' });
   }
 
@@ -88,7 +89,12 @@ const login = async (req, res) => {
 const register = async (req, res) => {
   const { email, full_name, phone, role, department_id, position, employee_code, password } = req.body;
 
-  if (!email || !full_name) {
+  // BE2-2: field dạng chuỗi phải là string thật; object -> 400 thay vì 500 khi .trim()/.toLowerCase()
+  if (typeof email !== 'string' || typeof full_name !== 'string' || !email || !full_name
+    || (phone != null && typeof phone !== 'string')
+    || (position != null && typeof position !== 'string')
+    || (employee_code != null && typeof employee_code !== 'string')
+    || (password != null && typeof password !== 'string')) {
     return res.status(400).json({ error: 'Email và họ tên là bắt buộc.' });
   }
 
@@ -134,7 +140,7 @@ const register = async (req, res) => {
 // POST /api/auth/forgot-password — Gửi OTP khôi phục mật khẩu qua email
 const forgotPassword = async (req, res) => {
   const { email } = req.body;
-  if (!email) {
+  if (typeof email !== 'string' || !email) {
     return res.status(400).json({ error: 'Vui lòng nhập email cần reset.' });
   }
 
@@ -190,7 +196,8 @@ const forgotPassword = async (req, res) => {
 const resetPassword = async (req, res) => {
   const { email, reset_code, new_password } = req.body;
 
-  if (!email || !reset_code || !new_password) {
+  if (typeof email !== 'string' || typeof reset_code !== 'string' || typeof new_password !== 'string'
+    || !email || !reset_code || !new_password) {
     return res.status(400).json({ error: 'Vui lòng nhập đầy đủ email, mã reset và mật khẩu mới.' });
   }
   if (new_password.length < 6) {
@@ -253,7 +260,8 @@ const changePassword = async (req, res) => {
   const currentPassword = req.body.currentPassword || req.body.old_password;
   const newPassword = req.body.newPassword || req.body.new_password;
 
-  if (!currentPassword || !newPassword) {
+  // BE2-2/F5: mật khẩu phải là string; object -> 400 (length undefined lọt qua, bcrypt ném lỗi)
+  if (typeof currentPassword !== 'string' || typeof newPassword !== 'string' || !currentPassword || !newPassword) {
     return res.status(400).json({ error: 'Vui lòng nhập đủ mật khẩu hiện tại và mật khẩu mới.' });
   }
   if (newPassword.length < 6) {
@@ -289,6 +297,12 @@ const updateProfile = async (req, res) => {
 
   const bankFields = { bank_name, bank_account, branch };
   for (const [field, value] of Object.entries(bankFields)) {
+    if (value !== undefined && value !== null && typeof value !== 'string') {
+      return res.status(400).json({ error: `Trường ${field} không hợp lệ.` });
+    }
+  }
+  // BE2-2/F5: phone/parking_location/vehicle_info cũng ép string -> 400 thay vì crash .trim()
+  for (const [field, value] of Object.entries({ phone, parking_location, vehicle_info })) {
     if (value !== undefined && value !== null && typeof value !== 'string') {
       return res.status(400).json({ error: `Trường ${field} không hợp lệ.` });
     }

@@ -139,6 +139,12 @@ const attendanceSchema = new mongoose.Schema(
       type: Number,
       default: 1.0,
     },
+    // OP-13: mốc ca đóng băng tại thời điểm chốt ca (checkout) để payroll không
+    // trôi theo SystemSetting mới. null với bản ghi cũ -> đọc settings hiện hành.
+    shift_snapshot: {
+      type: mongoose.Schema.Types.Mixed,
+      default: null,
+    },
     // Chế độ check-in (gps | photo | manual)
     check_in_mode: {
       type: String,

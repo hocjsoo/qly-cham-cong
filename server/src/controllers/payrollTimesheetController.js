@@ -6,14 +6,14 @@ const User = require('../models/User');
 const PayrollTimesheetEntry = require('../models/PayrollTimesheetEntry');
 const { getActiveEmploymentFilter } = require('../utils/employmentStatus');
 const {
-  preInitTimesheetLocks,
-  guardTimesheetLocksInTx,
+  withTimesheetTransaction,
 } = require('../services/requestWorkflowService');
 const {
   buildMonthPayload,
   parseMonthYear,
   isValidDateString,
 } = require('../services/payrollTimesheetService');
+const { logAction } = require('../utils/auditLogger');
 
 // Giới hạn giờ theo Quy chế ET-HR-2027 (brief §4B)
 const HOUR_LIMITS = { t1: 8, t2: 8, t3: 16, t4: 8, t5: 16 };
@@ -64,24 +64,34 @@ const validateEntryPayload = (payload) => {
   return null;
 };
 
-// Chặn ghi khi tháng đã chốt (toàn cục hoặc của chính nhân sự đó) — dùng helper sẵn có
-const guardMonthLock = async (dates, userId, lockRows = null) => {
-  // lockRows là snapshot lock của tháng (test in-memory/caller truyền) -> kiểm tra tại chỗ
-  if (Array.isArray(lockRows)) {
-    // Chốt công toàn cục hoặc chốt riêng nhân sự đều chặn ghi
-    // Chốt công toàn cục hoặc chốt riêng nhân sự đều chặn ghi
-    const locked = lockRows.some(lock => lock?.is_locked
-      && (lock.user_id === null || String(lock.user_id) === String(userId)));
-    if (locked) {
-      const lockError = new Error('Bảng công tháng này đã bị chốt khóa. Không thể thay đổi dữ liệu chốt công T1–T5.');
-      lockError.statusCode = 403;
-      throw lockError;
-    }
-    return;
+// Chặn ghi khi tháng đã chốt (toàn cục hoặc của chính nhân sự đó).
+// Môi trường thật: mọi lệnh ghi nằm trong transaction kèm guard theo từng userId thực tế
+// (withTimesheetTransaction truyền session thật, fail-closed). Test in-memory truyền
+// snapshot lockRows qua req.__payrollTest -> kiểm tra tại chỗ rồi chạy fn trực tiếp (không tx).
+const assertSnapshotNotLocked = (lockRows, dates, userIds) => {
+  const months = new Set((dates || []).map(d => String(d).slice(0, 7)));
+  const locked = lockRows.some(lock => {
+    if (!lock?.is_locked) return false;
+    const lockMonth = (lock.month != null && lock.year != null)
+      ? `${lock.year}-${String(lock.month).padStart(2, '0')}` : null;
+    if (lockMonth && months.size > 0 && !months.has(lockMonth)) return false;
+    return lock.user_id === null
+      || (userIds || []).some(uid => String(lock.user_id) === String(uid));
+  });
+  if (locked) {
+    const lockError = new Error('Bảng công tháng này đã bị chốt khóa. Không thể thay đổi dữ liệu chốt công T1–T5.');
+    lockError.statusCode = 403;
+    throw lockError;
   }
-  // Môi trường thật: dùng helper sẵn có (pre-init idempotent + guard trong transaction)
-  await preInitTimesheetLocks(dates, userId);
-  await guardTimesheetLocksInTx(dates, userId, null);
+};
+
+const runGuardedWrite = async (req, dates, userIds, fn) => {
+  const lockRows = testLockRows(req);
+  if (Array.isArray(lockRows)) {
+    assertSnapshotNotLocked(lockRows, dates, userIds);
+    return fn(null);
+  }
+  return withTimesheetTransaction({ dates, userIds, fn });
 };
 
 const findActiveUser = async (userId, knownUsers = null) => {
@@ -103,6 +113,26 @@ const testSnapshot = req => (req?.__payrollTest
 const testLockRows = req => (req?.__payrollTest ? req.__payrollLocks : null);
 const testUsers = req => (req?.__payrollTest ? req.__payrollUsers : null);
 const pendingDates = pending => [...new Set(pending.map(day => day.date))].sort();
+
+// BE2-1: snapshot entry để ghi audit old/new cùng transaction với mutation
+const entrySnapshot = (entry) => (entry ? {
+  t1: entry.t1 ?? null, t2: entry.t2 ?? null, t3: entry.t3 ?? null,
+  t4: entry.t4 ?? null, t5: entry.t5 ?? null,
+  wfh_credit: entry.wfh_credit ?? null, note: entry.note || '',
+} : null);
+
+const readOldEntry = async (req, session, userId, date) => {
+  if (session) {
+    let query = PayrollTimesheetEntry.findOne({ user_id: userId, date });
+    if (query && typeof query.session === 'function') query = query.session(session);
+    if (query && typeof query.lean === 'function') query = query.lean();
+    return query;
+  }
+  const rows = testSnapshot(req).entryRows;
+  return (Array.isArray(rows)
+    ? rows.find(row => String(row.user_id) === String(userId) && row.date === date)
+    : null) || null;
+};
 
 // GET /api/payroll-timesheet?month=12&year=2026
 const getPayrollTimesheet = async (req, res) => {
@@ -132,8 +162,6 @@ const upsertEntry = async (req, res) => {
     const user = await findActiveUser(String(user_id), testUsers(req));
     if (!user) return fail(res, 400, 'Nhân sự không tồn tại, đã nghỉ việc hoặc được miễn chấm công.');
 
-    await guardMonthLock([date], String(user._id), testLockRows(req));
-
     const update = {
       updated_by: req.user._id,
       updated_by_name: req.user.full_name || null,
@@ -142,11 +170,29 @@ const upsertEntry = async (req, res) => {
       update[field] = payload[field] === undefined ? null : payload[field];
     });
 
-    const entry = await PayrollTimesheetEntry.findOneAndUpdate(
-      { user_id: user._id, date },
-      { $set: update },
-      { upsert: true, new: true, setDefaultsOnInsert: true }
-    );
+    const entry = await runGuardedWrite(req, [date], [String(user._id)], async (session) => {
+      const oldEntry = await readOldEntry(req, session, user._id, date);
+      const oldSnapshot = entrySnapshot(oldEntry);
+      const saved = await PayrollTimesheetEntry.findOneAndUpdate(
+        { user_id: user._id, date },
+        { $set: update },
+        { upsert: true, new: true, setDefaultsOnInsert: true, ...(session ? { session } : {}) }
+      );
+      // BE2-1: audit trong cùng transaction — strict để lỗi audit rollback cả upsert
+      await logAction({
+        performed_by: req.user._id,
+        action: 'PAYROLL_ENTRY_UPSERT',
+        target_model: 'PayrollTimesheetEntry',
+        target_id: saved?._id,
+        description: `Chốt công T1-T5: nhân sự ${user._id} ngày ${date}`,
+        old_values: oldSnapshot,
+        new_values: entrySnapshot(saved),
+        req,
+        session,
+        strict: true,
+      });
+      return saved;
+    });
 
     return res.json({
       message: 'Đã lưu xác nhận giờ công.',
@@ -172,14 +218,40 @@ const upsertEntry = async (req, res) => {
 // DELETE /api/payroll-timesheet/entry/:userId/:date
 const deleteEntry = async (req, res) => {
   const { userId, date } = req.params;
+  // OP-4/BE2-1: DELETE bắt buộc reason dạng chuỗi khác rỗng (ghi vào audit)
+  const reason = req.body?.reason;
+  if (typeof reason !== 'string' || !reason.trim()) {
+    return fail(res, 400, 'Vui lòng nhập lý do xóa xác nhận giờ công.');
+  }
   if (!isValidDateString(date)) return fail(res, 400, 'Ngày không hợp lệ (định dạng YYYY-MM-DD).');
 
   try {
     const user = await findActiveUser(String(userId), testUsers(req));
     if (!user) return fail(res, 400, 'Nhân sự không tồn tại, đã nghỉ việc hoặc được miễn chấm công.');
 
-    await guardMonthLock([date], String(user._id), testLockRows(req));
-    await PayrollTimesheetEntry.deleteOne({ user_id: user._id, date });
+    await runGuardedWrite(req, [date], [String(user._id)], async (session) => {
+      const oldEntry = await readOldEntry(req, session, user._id, date);
+      const result = await PayrollTimesheetEntry.deleteOne(
+        { user_id: user._id, date },
+        session ? { session } : undefined
+      );
+      if (oldEntry) {
+        // BE2-1: audit trong cùng transaction — strict để lỗi audit rollback cả delete
+        await logAction({
+          performed_by: req.user._id,
+          action: 'PAYROLL_ENTRY_DELETE',
+          target_model: 'PayrollTimesheetEntry',
+          target_id: oldEntry._id,
+          description: `Xóa xác nhận chốt công: nhân sự ${user._id} ngày ${date}`,
+          old_values: entrySnapshot(oldEntry),
+          new_values: { reason: reason.trim(), deleted: true },
+          req,
+          session,
+          strict: true,
+        });
+      }
+      return result;
+    });
 
     return res.json({ message: 'Đã xóa xác nhận, ngày này trở về giá trị tự động.' });
   } catch (error) {
@@ -210,35 +282,59 @@ const confirmSuggestions = async (req, res) => {
     const pending = targets.filter(day => !day.entry
       && (day.suggested.t2 > 0 || day.suggested.t3 > 0 || day.suggested.t4 > 0));
 
-    // Chặn ghi nếu tháng đã chốt (kể cả khi không có ngày nào cần xác nhận)
-    await guardMonthLock(pendingDates(pending), requestedUserId, testLockRows(req));
+    // Chặn ghi nếu tháng đã chốt (kể cả khi không có ngày nào cần xác nhận):
+    // guard theo từng user thực tế trong pending (confirm-all không truyền null nữa).
+    const guardDates = pending.length > 0
+      ? pendingDates(pending)
+      : [`${year}-${String(month).padStart(2, '0')}-01`];
+    const guardUserIds = pending.length > 0
+      ? [...new Set(pending.map(day => String(day.user_id)))]
+      : [];
+
+    let created = 0;
+    await runGuardedWrite(req, guardDates, guardUserIds, async (session) => {
+      if (pending.length === 0) return;
+      const bulk = pending.map(day => ({
+        updateOne: {
+          filter: { user_id: day.user_id, date: day.date },
+          update: {
+            $setOnInsert: {
+              user_id: day.user_id,
+              date: day.date,
+              t1: day.suggested.t1,
+              t2: day.suggested.t2,
+              t3: day.suggested.t3,
+              t4: day.suggested.t4,
+              t5: day.suggested.t5,
+              updated_by: req.user._id,
+              updated_by_name: req.user.full_name || null,
+            },
+          },
+          upsert: true,
+        },
+      }));
+      const result = await PayrollTimesheetEntry.bulkWrite(bulk, session ? { session } : undefined);
+      created = result?.upsertedCount ?? pending.length;
+      // BE2-1: audit xác nhận hàng loạt trong cùng transaction (strict)
+      await logAction({
+        performed_by: req.user._id,
+        action: 'PAYROLL_CONFIRM_SUGGESTIONS',
+        target_model: 'PayrollTimesheetEntry',
+        description: `Xác nhận ${created} ngày gợi ý T2-T4 tháng ${month}/${year}`,
+        new_values: {
+          month, year, created,
+          user_ids: guardUserIds,
+          dates: [...new Set(pending.map(day => day.date))].sort(),
+        },
+        req,
+        session,
+        strict: true,
+      });
+    });
 
     if (pending.length === 0) {
       return res.json({ message: 'Không có ngày nào cần xác nhận.', created: 0 });
     }
-
-    const bulk = pending.map(day => ({
-      updateOne: {
-        filter: { user_id: day.user_id, date: day.date },
-        update: {
-          $setOnInsert: {
-            user_id: day.user_id,
-            date: day.date,
-            t1: day.suggested.t1,
-            t2: day.suggested.t2,
-            t3: day.suggested.t3,
-            t4: day.suggested.t4,
-            t5: day.suggested.t5,
-            updated_by: req.user._id,
-            updated_by_name: req.user.full_name || null,
-          },
-        },
-        upsert: true,
-      },
-    }));
-
-    const result = await PayrollTimesheetEntry.bulkWrite(bulk);
-    const created = result?.upsertedCount ?? pending.length;
 
     return res.json({
       message: `Đã xác nhận ${created} ngày có giờ gợi ý T2–T4.`,

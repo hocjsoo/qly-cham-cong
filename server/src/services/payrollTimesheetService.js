@@ -11,6 +11,7 @@ const { getActiveEmploymentFilter, isInactiveEmploymentStatus } = require('../ut
 const {
   resolveStructuredTimesheetSymbol,
   resolveLegacyNotesSymbol,
+  resolveTimesheetSymbol,
   SYMBOL_DAY_KIND,
 } = require('../utils/timesheetSymbol');
 const {
@@ -102,22 +103,13 @@ const formatClock = (value) => {
 };
 
 const resolveSymbol = (att, isHoliday) => {
-  if (!att) return isHoliday ? 'L' : '';
-  const structured = resolveStructuredTimesheetSymbol(att, isHoliday);
-  if (structured !== null) return structured;
-  const legacy = resolveLegacyNotesSymbol(att, att.notes);
-  if (legacy) return legacy;
-  const notes = String(att.notes || '').toUpperCase();
-  if (notes.includes('[0,75X]') || notes.includes('[0.75X]')) return '0,75x';
-  if (notes.includes('[0,5X]') || notes.includes('[0.5X]')) return '0,5x';
-  if (notes.includes('[X]') || toNumber(att.total_hours) >= 7.5) return 'x';
-  if (toNumber(att.total_hours) >= 5.5) return '0,75x';
-  if (toNumber(att.total_hours) > 0) return '0,5x';
-  return '';
+  return resolveTimesheetSymbol(att, isHoliday);
 };
 
 // Giá trị hiệu lực: từng trường dùng entry nếu khác null, ngược lại dùng mặc định/gợi ý
-const mergeEffective = (entry, suggested) => {
+// OP-3: khi tháng đã khóa và entry có frozen_t1/frozen_t5, giá trị đóng băng thắng
+// (kể cả entry.t1/t5) để Settings đổi sau chốt không làm trôi T1/T5.
+const mergeEffective = (entry, suggested, { useFrozen = false } = {}) => {
   const source = entry || {};
   const merged = {};
   HOUR_FIELDS.forEach(field => {
@@ -126,6 +118,10 @@ const mergeEffective = (entry, suggested) => {
     const fallback = field === 't1' || field === 't5' ? suggested[field] : 0;
     merged[field] = value === null || value === undefined ? fallback : value;
   });
+  if (useFrozen) {
+    if (source.frozen_t1 !== null && source.frozen_t1 !== undefined) merged.t1 = source.frozen_t1;
+    if (source.frozen_t5 !== null && source.frozen_t5 !== undefined) merged.t5 = source.frozen_t5;
+  }
   const credit = source.wfh_credit;
   merged.wfh_credit = credit === null || credit === undefined ? suggested.wfh_credit : credit;
   return merged;
@@ -224,8 +220,12 @@ const buildMonthPayload = async ({ month, year }, { lockRows = null, entryRows: 
 
   const [userCandidates, attendances, settings, holidays, lockRecords] = await Promise.all([
     userQuery === null ? Promise.resolve(userRows) : userQuery,
-    Attendance.find({ date: { $gte: startDateStr, $lte: endDateStr } })
-      .select('user_id date check_in_time check_out_time check_in_type status notes work_units total_hours is_overnight')
+    Attendance.find({
+      date: { $gte: startDateStr, $lte: endDateStr },
+      // SE-2: ca rejected/pending_review không sinh giờ gợi ý T1-T5
+      verification_status: { $nin: ['rejected', 'pending_review'] },
+    })
+      .select('user_id date check_in_time check_out_time check_in_type status notes work_units total_hours is_overnight verification_status shift_snapshot')
       .lean(),
     SystemSetting.findOne({ key: 'global' }).lean(),
     Holiday.find({
@@ -264,7 +264,10 @@ const buildMonthPayload = async ({ month, year }, { lockRows = null, entryRows: 
   });
 
   const attendancesByUser = new Map();
-  attendances.forEach(att => {
+  // SE-2 (phòng thủ khi nguồn dữ liệu bỏ qua filter): loại ca chưa duyệt khỏi mọi gợi ý/tổng
+  attendances
+    .filter(att => !['rejected', 'pending_review'].includes(att.verification_status))
+    .forEach(att => {
     const key = String(att.user_id);
     if (!attendancesByUser.has(key)) attendancesByUser.set(key, new Map());
     attendancesByUser.get(key).set(att.date, att);
@@ -290,8 +293,16 @@ const buildMonthPayload = async ({ month, year }, { lockRows = null, entryRows: 
       const symbol = resolveSymbol(att, isHoliday);
       const entry = userEntryMap.get(date) || null;
 
-      const suggested = suggestDayHours({ symbol, att, date, weekday, isHoliday, windows });
-      const effective = mergeEffective(entry, suggested);
+      // OP-13: ca đã chốt dùng mốc ca đóng băng trong shift_snapshot; ca cũ chưa
+      // có snapshot dùng windows từ Settings hiện hành như trước.
+      const attWindows = att?.shift_snapshot ? resolveWindows(att.shift_snapshot) : windows;
+      const suggested = suggestDayHours({ symbol, att, date, weekday, isHoliday, windows: attWindows });
+      const effective = mergeEffective(entry, suggested, { useFrozen: isLocked });
+      // Payload ổn định hoàn toàn khi đã khóa: gợi ý T1/T5 cũng theo giá trị đóng băng.
+      if (isLocked && entry) {
+        if (entry.frozen_t1 !== null && entry.frozen_t1 !== undefined) suggested.t1 = entry.frozen_t1;
+        if (entry.frozen_t5 !== null && entry.frozen_t5 !== undefined) suggested.t5 = entry.frozen_t5;
+      }
       const hasSuggestion = suggested.t2 > 0 || suggested.t3 > 0 || suggested.t4 > 0;
 
       // days[] chỉ chứa ngày T2–T7, cộng thêm CN/lễ nếu có dữ liệu chấm công hoặc ký hiệu

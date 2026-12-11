@@ -19,6 +19,10 @@ const payrollTimesheetEntrySchema = new mongoose.Schema(
     t4: { type: Number, default: null },
     t5: { type: Number, default: null },
     wfh_credit: { type: Number, default: null },
+    // OP-3: T1/T5 đóng băng tại thời điểm chốt tháng (toggleLock); tháng đã khóa
+    // đọc hai trường này nếu không null, bỏ qua khi tháng mở khóa.
+    frozen_t1: { type: Number, default: null },
+    frozen_t5: { type: Number, default: null },
     note: { type: String, default: '', maxlength: 500 },
     updated_by: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     updated_by_name: { type: String, default: null },

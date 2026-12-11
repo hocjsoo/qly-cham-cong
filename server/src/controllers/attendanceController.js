@@ -16,6 +16,9 @@ const {
   calculateOT,
   calculateAttendanceMetrics,
   calculateWorkedWorkUnits,
+  calculateDerivedAttendance,
+  calculateLateTier,
+  hasExplicitSymbolOverride,
   DEFAULT_SHIFT_WINDOWS,
   formatWorkUnitSymbol,
   normalizeHolidayMultiplier,
@@ -34,6 +37,8 @@ const {
   closePastShiftApprovedByAdmin,
   healUnclosedShiftForCheckin,
 } = require('../services/autoHealService');
+const { withTimesheetTransaction } = require('../services/requestWorkflowService');
+const { asString } = require('../utils/inputGuards');
 
 // Helper tính khoảng cách GPS (Haversine)
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -63,91 +68,6 @@ const getTopologyStatus = () => {
   }
   return { readyState, isTestEnv: false, requiresTransaction: true };
 };
-
-// Admin đã ghi đè ký hiệu công thủ công (notes chứa [X] / [0,875X] / [1,5X]...) thì mọi luồng
-// tự động (check-in, check-out, override giờ) KHÔNG được ghi đè work_units đã chốt.
-const EXPLICIT_SYMBOL_MARKERS = ['[X]', '[0,5X]', '[1,5X]', '[1.5X]', '[1,75X]', '[1.75X]', '[2X]', '[2.0X]', '[3X]', '[3.0X]'];
-const hasExplicitSymbolOverride = (notes) => {
-  const upper = String(notes || '').toUpperCase();
-  if (EXPLICIT_SYMBOL_MARKERS.some(marker => upper.includes(marker))) return true;
-  // Ký hiệu công trừ động: [0,875X] / [0.875X] / [0,75X]...
-  return /\[0[.,]\d+X\]/.test(upper);
-};
-
-// Phân loại mức đi muộn theo quy định công ty chuẩn múi giờ +07:00 (Ca 09:00 - 18:30)
-// [21/10/2026] Đi muộn KHÔNG trừ công ngay: chỉ ghi nhận nhãn + số phút muộn (tạm tính 1.0 công).
-// Công thực tế được chốt khi check-out theo GIỜ LÀM THỰC TẾ (calculateWorkedWorkUnits):
-// "muộn mà tăng ca đủ giờ thì không bị trừ, chỉ làm không đủ 8 tiếng mới trừ".
-function calculateLateTier(checkInDate, workStartStr = '09:00', minorMins = 30, mediumMins = 60) {
-  if (!checkInDate) {
-    return {
-      is_late: false,
-      late_minutes: 0,
-      late_tier: 'on_time',
-      label: 'Chưa check-in',
-      work_units: 0,
-      credit_symbol: ''
-    };
-  }
-
-  const checkIn = new Date(checkInDate);
-  if (isNaN(checkIn.getTime())) {
-    return {
-      is_late: false,
-      late_minutes: 0,
-      late_tier: 'on_time',
-      label: 'Thời gian không hợp lệ',
-      work_units: 0,
-      credit_symbol: ''
-    };
-  }
-
-  const dateStr = checkIn.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
-  const timePart = (workStartStr && typeof workStartStr === 'string' && workStartStr.includes(':')) ? workStartStr.trim() : '09:00';
-  const [startH, startM] = timePart.split(':').map(s => String(s).padStart(2, '0'));
-
-  // Mốc bắt đầu ca làm việc chuẩn theo múi giờ Việt Nam +07:00
-  const targetDate = new Date(`${dateStr}T${startH}:${startM}:00+07:00`);
-
-  const diffMs = checkIn.getTime() - targetDate.getTime();
-  const diffMins = Math.floor(diffMs / (1000 * 60));
-
-  // Mốc cutoff giảm công ĐỘC LẬP cố định 09:30:00 (chuẩn múi giờ VN +07:00)
-  const cutoff0930Ms = new Date(`${dateStr}T09:30:00+07:00`).getTime();
-
-  // Tier cảnh báo muộn nhẹ / muộn vừa (phục vụ hiển thị nhãn)
-  const minorMinutesNum = Number(minorMins ?? 30);
-  const mediumMinutesNum = Number(mediumMins ?? 60);
-
-  if (diffMs <= 0) {
-    return {
-      is_late: false,
-      late_minutes: 0,
-      late_tier: 'on_time',
-      label: `Đúng giờ (≤ ${timePart})`,
-      work_units: 1.0,
-      credit_symbol: 'x'
-    };
-  } else if (checkIn.getTime() <= cutoff0930Ms) {
-    return {
-      is_late: true,
-      late_minutes: diffMins,
-      late_tier: diffMins <= minorMinutesNum ? 'late_minor' : 'late_medium',
-      label: `Muộn nhẹ (+${diffMins}p)`,
-      work_units: 1.0,
-      credit_symbol: 'x'
-    };
-  } else {
-    return {
-      is_late: true,
-      late_minutes: diffMins,
-      late_tier: diffMins <= mediumMinutesNum ? 'late_medium' : 'late_severe',
-      label: `Muộn (+${diffMins}p)`,
-      work_units: 1.0,
-      credit_symbol: 'x'
-    };
-  }
-}
 
 // POST /api/attendance/checkin
 const checkIn = async (req, res) => {
@@ -245,14 +165,29 @@ const checkIn = async (req, res) => {
 
     // Tự sửa dữ liệu cũ: ca ngày trước đã được Admin duyệt nhưng phiên bản cũ
     // chưa ghi checkout sẽ được khép trước khi xét điều kiện chặn check-in mới.
-    if (openEarlierShift && await closePastShiftApprovedByAdmin(openEarlierShift)) {
-      openEarlierShift = null;
+    // BE2-1: khép ca + audit trong cùng transaction
+    if (openEarlierShift) {
+      const wasClosed = await withTimesheetTransaction({
+        dates: [openEarlierShift.date],
+        userIds: [openEarlierShift.user_id],
+        fn: async (session) => closePastShiftApprovedByAdmin(openEarlierShift, {
+          session,
+          modifiedBy: req.user._id,
+          modifiedByName: req.user.full_name,
+        }),
+      });
+      if (wasClosed) openEarlierShift = null;
     }
 
     if (openEarlierShift) {
       // Bàn tròn 17: thay vì chặn cứng chờ Admin — auto-heal khép tạm ca cũ,
       // tự sinh đơn giải trình và cho check-in mới đi ngay, không giới hạn lượt.
-      await healUnclosedShiftForCheckin(openEarlierShift, now);
+      // BE2-1: đóng ca tạm + tạo đơn giải trình trong cùng transaction
+      await withTimesheetTransaction({
+        dates: [openEarlierShift.date],
+        userIds: [openEarlierShift.user_id],
+        fn: async (session) => healUnclosedShiftForCheckin(openEarlierShift, now, { session }),
+      });
       // 'healed' | 'closed' | 'bypassed': ca cũ đã khép tạm / có chìa khóa thông hành → đi tiếp
       openEarlierShift = null;
     }
@@ -565,7 +500,7 @@ const checkIn = async (req, res) => {
 
   } catch (error) {
     console.error('CheckIn error details:', error);
-    res.status(500).json({ error: `Lỗi máy chủ khi check-in: ${error.message || 'Lỗi không xác định'}` });
+    res.status(500).json({ error: 'Lỗi máy chủ khi check-in.' });
   }
 };
 
@@ -678,19 +613,21 @@ const checkOut = async (req, res) => {
       });
     }
 
-    const workEndTime = settings?.work_end_time || '18:30';
-    const otStartTime = settings?.ot_start_time || '18:30';
-
     const checkInTime = new Date(attendance.check_in_time);
-    const metrics = calculateAttendanceMetrics(checkInTime, now, {
-      workEndTime,
-      otStartTime,
-      lunchStart: settings?.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart,
-      lunchEnd: settings?.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd,
+    // Mọi trường suy diễn tính một chỗ (calculateDerivedAttendance); snapshot OP-13
+    // đóng băng mốc ca tại thời điểm chốt để payroll không trôi theo Settings mới.
+    const derived = calculateDerivedAttendance({
+      checkInTime,
+      checkOutTime: now,
+      checkInType: attendance.check_in_type,
+      notes: attendance.notes,
+      settings,
+      holidayMultiplier: activeHoliday?.work_multiplier,
+      isHoliday: Boolean(activeHoliday),
     });
-    const totalHours = metrics.totalHours;
-    const otHours = metrics.otHours;
-    const isOvernight = metrics.isOvernight;
+    const totalHours = derived.totalHours;
+    const otHours = derived.otHours;
+    const isOvernight = derived.isOvernight;
 
     // Kiểm tra khoảng cách với các văn phòng hoạt động khi Check-out
     let distanceMeters = null;
@@ -741,47 +678,18 @@ const checkOut = async (req, res) => {
     attendance.check_out_lat = parseFloat(lat);
     attendance.check_out_lng = parseFloat(lng);
     attendance.check_out_note = combinedNote;
-    attendance.total_hours = Math.max(0, totalHours);
-    attendance.is_early_leave = metrics.isEarlyLeave;
-    attendance.early_minutes = metrics.earlyMinutes;
+    attendance.total_hours = derived.totalHours;
+    attendance.is_early_leave = derived.isEarlyLeave;
+    attendance.early_minutes = derived.earlyMinutes;
     attendance.is_overnight = isOvernight;
-
-    if (activeHoliday) {
-      if (!hasExplicitSymbolOverride(attendance.notes)) {
-        attendance.work_units = normalizeHolidayMultiplier(activeHoliday.work_multiplier);
-      }
-    }
-    // Chốt công theo GIỜ TRONG KHUNG CA (khách chốt 07/12/2026):
-    // "Đi muộn dù ở lại bù đủ giờ KHÔNG tự động thành 1,0" — giờ ngoài ca là cột OT riêng.
-    // WFH/site/client & ngày lễ miễn trừ. Admin đã chốt ký hiệu thủ công thì giữ nguyên.
-    else if (!['wfh', 'site', 'client'].includes(attendance.check_in_type) && !hasExplicitSymbolOverride(attendance.notes)) {
-      const worked = calculateWorkedWorkUnits(checkInTime, now, {
-        standardMinutes: (Number(settings?.work_hours_per_day) || 8) * 60,
-        workStart: settings?.work_start_time || DEFAULT_SHIFT_WINDOWS.workStart,
-        lunchStart: settings?.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart,
-        lunchEnd: settings?.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd,
-        workEnd: settings?.work_end_time || DEFAULT_SHIFT_WINDOWS.workEnd,
-      });
-      attendance.work_units = worked.workUnits;
-    }
-
-    // Phân định rõ ràng OT xuyên ngày (chờ Admin duyệt) vs OT cùng ngày
-    if (isOvernight) {
-      if (otHours > 0) {
-        attendance.ot_hours_proposed = otHours;
-        attendance.ot_hours = 0; // Chưa duyệt -> 0h chính thức
-        attendance.ot_status = 'pending_approval';
-        attendance.ot_approved_by = null;
-        attendance.ot_approved_at = null;
-      } else {
-        attendance.ot_hours_proposed = 0;
-        attendance.ot_hours = 0;
-        attendance.ot_status = 'none';
-      }
-    } else {
-      attendance.ot_hours = otHours;
-      attendance.ot_hours_proposed = otHours;
-      attendance.ot_status = otHours > 0 ? 'auto_approved' : 'none';
+    attendance.shift_snapshot = derived.snapshot;
+    if (derived.workUnits !== null) attendance.work_units = derived.workUnits;
+    attendance.ot_hours = derived.ot_hours;
+    attendance.ot_hours_proposed = derived.ot_hours_proposed;
+    attendance.ot_status = derived.ot_status;
+    if (derived.ot_status === 'pending_approval') {
+      attendance.ot_approved_by = null;
+      attendance.ot_approved_at = null;
     }
 
     await attendance.save();
@@ -839,7 +747,10 @@ const getTodayStatus = async (req, res) => {
         const candidate = openShifts[0];
         const diffHours = (now.getTime() - new Date(candidate.check_in_time).getTime()) / (1000 * 60 * 60);
         if (diffHours <= 48) {
-          const wasAdminApprovedAndClosed = await closePastShiftApprovedByAdmin(candidate);
+          const wasAdminApprovedAndClosed = await closePastShiftApprovedByAdmin(candidate, {
+            modifiedBy: req.user._id,
+            modifiedByName: req.user.full_name,
+          });
           if (!wasAdminApprovedAndClosed) {
             activeShift = candidate;
             if (!attendance || !attendance.check_in_time) {
@@ -874,6 +785,10 @@ const getHistory = async (req, res) => {
     const isLeaderOrAdmin = req.user.role === 'admin' || isLeaderRole(req.user);
 
     if (isLeaderOrAdmin) {
+      // BE2-2: user_id vào filter phải là string; object ({$gt:''}) -> 400 thay vì match-all
+      if (req.query.user_id !== undefined && asString(req.query.user_id) === null) {
+        return res.status(400).json({ error: 'Tham số user_id không hợp lệ.' });
+      }
       if (req.query.user_id && req.query.user_id !== 'all') {
         if (isLeaderRole(req.user) && !(await canManageUserId(req.user, req.query.user_id, { allowSelf: true }))) {
           return res.status(403).json({ error: 'Bạn chỉ được xem lịch sử chấm công của nhân sự thuộc nhóm mình quản lý.' });
@@ -1018,6 +933,11 @@ const approveOvernightOt = async (req, res) => {
   if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Chỉ Quản trị viên (Admin) mới có quyền duyệt OT ca xuyên ngày.' });
   }
+  // BE2-2 residual: reviewer_note/adjustment_reason phải là string kể cả khi giờ duyệt bằng đề xuất
+  if ((reviewer_note != null && typeof reviewer_note !== 'string')
+    || (adjustment_reason != null && typeof adjustment_reason !== 'string')) {
+    return res.status(400).json({ error: 'Ghi chú duyệt OT không hợp lệ.' });
+  }
 
   try {
     const initialAtt = await Attendance.findById(id);
@@ -1050,7 +970,8 @@ const approveOvernightOt = async (req, res) => {
       }
       finalOt = Number(parsed.toFixed(2));
       if (Math.abs(finalOt - proposed) > 0.05) {
-        if (!adjustment_reason || !adjustment_reason.trim()) {
+        // BE2-2/F3: adjustment_reason phải là string; object -> 400 thay vì crash .trim()
+        if (typeof adjustment_reason !== 'string' || !adjustment_reason.trim()) {
           return res.status(400).json({
             error: 'Vui lòng nhập lý do điều chỉnh khi số giờ OT duyệt khác với số giờ đề xuất.'
           });
@@ -1260,7 +1181,7 @@ const approveOvernightOt = async (req, res) => {
       return res.status(error.statusCode).json({ error: error.message });
     }
     console.error('ApproveOvernightOt error:', error);
-    res.status(500).json({ error: error.message || 'Lỗi phê duyệt OT ca xuyên ngày.' });
+    res.status(500).json({ error: 'Lỗi phê duyệt OT ca xuyên ngày.' });
   }
 };
 
@@ -1271,6 +1192,10 @@ const rejectOvernightOt = async (req, res) => {
 
   if (req.user.role !== 'admin') {
     return res.status(403).json({ error: 'Chỉ Quản trị viên (Admin) mới có quyền từ chối OT ca xuyên ngày.' });
+  }
+  // BE2-2 residual: reviewer_note phải là string; object -> 400 thay vì crash .trim() trong tx
+  if (reviewer_note != null && typeof reviewer_note !== 'string') {
+    return res.status(400).json({ error: 'Ghi chú từ chối OT không hợp lệ.' });
   }
 
   try {
@@ -1494,7 +1419,7 @@ const rejectOvernightOt = async (req, res) => {
       return res.status(error.statusCode).json({ error: error.message });
     }
     console.error('RejectOvernightOt error:', error);
-    res.status(500).json({ error: error.message || 'Lỗi từ chối OT ca xuyên ngày.' });
+    res.status(500).json({ error: 'Lỗi từ chối OT ca xuyên ngày.' });
   }
 };
 
@@ -1663,28 +1588,31 @@ const overrideAttendance = async (req, res) => {
       }
     }
 
-    await attendance.save();
-
-    // Ghi nhận Audit Log minh bạch cho hành động điều chỉnh dữ liệu chấm công của Admin
-    try {
-      const targetUser = await User.findById(attendance.user_id);
-      await AttendanceAuditLog.create({
-        attendance_id: attendance._id,
-        user_id: attendance.user_id,
-        user_name: targetUser ? targetUser.full_name : 'Nhân viên',
-        date: attendance.date,
-        old_symbol: snapshotBefore ? (snapshotBefore.notes || String(snapshotBefore.total_hours || 0) + 'h') : '—',
-        new_symbol: notes || String(attendance.total_hours || 0) + 'h',
-        reason: notes || 'Admin điều chỉnh dữ liệu chấm công',
-        modified_by: req.user._id,
-        modified_by_name: req.user.full_name || 'Admin',
-        modified_at: new Date(),
-        snapshot_before: snapshotBefore,
-        snapshot_after: attendance.toObject ? attendance.toObject() : attendance,
-      });
-    } catch (auditErr) {
-      console.warn('Lỗi ghi audit log khi override công:', auditErr);
-    }
+    // BE2-1: lưu sửa + audit trong cùng transaction — lỗi audit rollback cả lần sửa giờ
+    await withTimesheetTransaction({
+      dates: [attendance.date],
+      userIds: [attendance.user_id],
+      fn: async (session) => {
+        await attendance.save(session ? { session } : undefined);
+        let userQuery = User.findById(attendance.user_id);
+        if (session && userQuery && typeof userQuery.session === 'function') userQuery = userQuery.session(session);
+        const targetUser = await userQuery;
+        await AttendanceAuditLog.create([{
+          attendance_id: attendance._id,
+          user_id: attendance.user_id,
+          user_name: targetUser ? targetUser.full_name : 'Nhân viên',
+          date: attendance.date,
+          old_symbol: snapshotBefore ? (snapshotBefore.notes || String(snapshotBefore.total_hours || 0) + 'h') : '—',
+          new_symbol: notes || String(attendance.total_hours || 0) + 'h',
+          reason: notes || 'Admin điều chỉnh dữ liệu chấm công',
+          modified_by: req.user._id,
+          modified_by_name: req.user.full_name || 'Admin',
+          modified_at: new Date(),
+          snapshot_before: snapshotBefore,
+          snapshot_after: attendance.toObject ? attendance.toObject() : attendance,
+        }], session ? { session } : undefined);
+      },
+    });
 
     res.json({ message: 'Đã cập nhật bản ghi chấm công thành công! ✅', attendance });
   } catch (error) {
@@ -1694,21 +1622,25 @@ const overrideAttendance = async (req, res) => {
 };
 
 // Helper nội bộ: Xóa bản ghi chấm công, giải phóng thiết bị trong ngày và ghi nhận Audit Log minh bạch
-const deleteAttendanceAndLog = async ({ attendance, actor, reason }) => {
+const deleteAttendanceAndLog = async ({ attendance, actor, reason, session = null }) => {
   const { _id: id, user_id, date, notes } = attendance;
 
   // 1. Xóa bản ghi chấm công
-  await Attendance.findByIdAndDelete(id);
+  const deleteQuery = Attendance.findByIdAndDelete(id);
+  if (session && deleteQuery && typeof deleteQuery.session === 'function') deleteQuery.session(session);
+  await deleteQuery;
 
   // 2. Xóa dữ liệu thiết bị đăng ký của nhân viên đó trong ngày để cho phép chấm lại
   if (user_id && date) {
-    await DeviceRegistry.deleteMany({ user_id, date });
+    await DeviceRegistry.deleteMany({ user_id, date }, session ? { session } : undefined);
   }
 
   // 3. Ghi nhận lịch sử Audit Log về hành động xóa ca (Bảo toàn lịch sử minh bạch 100%)
-  try {
+  // BE2-1: có session -> lỗi audit ném ra để rollback transaction (không nuốt như trước);
+  // không session (đường dự phòng) giữ hành vi warn cũ để không chặn luồng chính.
+  const writeDeleteAudit = async () => {
     const user = await User.findById(user_id);
-    await AttendanceAuditLog.create({
+    await AttendanceAuditLog.create([{
       attendance_id: id,
       user_id,
       user_name: user ? user.full_name : 'Nhân viên',
@@ -1719,9 +1651,16 @@ const deleteAttendanceAndLog = async ({ attendance, actor, reason }) => {
       modified_by: actor._id,
       modified_by_name: actor.full_name,
       modified_at: new Date(),
-    });
-  } catch (auditErr) {
-    console.warn('Lỗi ghi audit log khi xóa ca:', auditErr);
+    }], session ? { session } : undefined);
+  };
+  if (session) {
+    await writeDeleteAudit();
+  } else {
+    try {
+      await writeDeleteAudit();
+    } catch (auditErr) {
+      console.warn('Lỗi ghi audit log khi xóa ca:', auditErr);
+    }
   }
 };
 
@@ -1755,10 +1694,18 @@ const deleteAttendance = async (req, res) => {
       });
     }
 
-    await deleteAttendanceAndLog({
-      attendance,
-      actor: req.user,
-      reason: 'Admin xóa bản ghi chấm công để nhân viên thực hiện chấm công lại',
+    // BE2-1: xóa ca + giải phóng thiết bị + audit cùng transaction
+    await withTimesheetTransaction({
+      dates: [date],
+      userIds: [user_id],
+      fn: async (session) => {
+        await deleteAttendanceAndLog({
+          attendance,
+          actor: req.user,
+          reason: 'Admin xóa bản ghi chấm công để nhân viên thực hiện chấm công lại',
+          session,
+        });
+      },
     });
 
     res.json({ message: 'Đã xóa bản ghi chấm công và giải phóng thiết bị thành công! ✅', id });
@@ -1938,28 +1885,75 @@ const verifyFlaggedAttendance = async (req, res) => {
       return res.status(403).json({ error: 'Bạn chỉ được xử lý ca cảnh báo của nhân sự thuộc nhóm mình quản lý.' });
     }
 
-    if (action === 'approve') {
-      attendance.verification_status = 'approved';
-      attendance.is_flagged = false;
-      attendance.reviewed_by = req.user._id;
-      attendance.reviewed_at = new Date();
-      attendance.reviewer_note = reviewer_note || 'Đã phê duyệt ca chấm công hợp lệ';
-      if (reviewer_note) {
-        attendance.notes = (attendance.notes ? `${attendance.notes} | ` : '') + `Duyệt ca: ${reviewer_note}`;
-      }
-      const autoClosedMissingCheckout = await closePastShiftApprovedByAdmin(attendance, {
-        reviewerRole: req.user.role,
-        save: false,
-      });
-      await attendance.save();
+    if (!['approve', 'reject', 'revert', 'delete'].includes(action)) {
+      return res.status(400).json({ error: 'Hành động không hợp lệ (approve, reject, revert hoặc delete).' });
+    }
 
-      if (attendance.user_id && attendance.hardware_uuid) {
-        await DeviceSession.findOneAndUpdate(
-          { user_id: attendance.user_id, device_fingerprint: attendance.hardware_uuid },
-          { is_trusted: true, last_used_at: new Date() },
-          { upsert: true }
-        );
-      }
+    // Tháng của ca đã chốt khóa -> chặn mọi nhánh thao tác (approve/reject/revert/delete)
+    const [dYear, dMonth] = String(attendance.date).split('-').map(Number);
+    const activeLock = await TimesheetLock.findOne({
+      month: dMonth,
+      year: dYear,
+      is_locked: true,
+      $or: [{ user_id: null }, { user_id: attendance.user_id }],
+    });
+    if (activeLock) {
+      return res.status(403).json({
+        error: activeLock.user_id === null
+          ? `Bảng công Tháng ${dMonth}/${dYear} đã bị chốt khóa toàn cục. Không thể xử lý ca chấm công.`
+          : `Bảng công của nhân viên trong Tháng ${dMonth}/${dYear} đã bị khóa. Không thể xử lý ca chấm công.`,
+      });
+    }
+
+    const txScope = { dates: [attendance.date], userIds: [attendance.user_id] };
+
+    if (action === 'approve') {
+      let autoClosedMissingCheckout = false;
+      await withTimesheetTransaction({
+        ...txScope,
+        fn: async (session) => {
+          attendance.verification_status = 'approved';
+          attendance.is_flagged = false;
+          attendance.reviewed_by = req.user._id;
+          attendance.reviewed_at = new Date();
+          attendance.reviewer_note = reviewer_note || 'Đã phê duyệt ca chấm công hợp lệ';
+          if (reviewer_note) {
+            attendance.notes = (attendance.notes ? `${attendance.notes} | ` : '') + `Duyệt ca: ${reviewer_note}`;
+          }
+          autoClosedMissingCheckout = await closePastShiftApprovedByAdmin(attendance, {
+            reviewerRole: req.user.role,
+            save: false,
+          });
+          await attendance.save(session ? { session } : undefined);
+          // BE2-1: ca tự khép trong luồng duyệt cũng ghi audit cùng transaction
+          if (autoClosedMissingCheckout) {
+            let ownerQuery = User.findById(attendance.user_id);
+            if (session && ownerQuery && typeof ownerQuery.session === 'function') ownerQuery = ownerQuery.session(session);
+            const owner = await ownerQuery;
+            await AttendanceAuditLog.create([{
+              attendance_id: attendance._id,
+              user_id: attendance.user_id,
+              user_name: owner ? owner.full_name : 'Nhân viên',
+              date: attendance.date,
+              old_symbol: '—',
+              new_symbol: `${String(attendance.total_hours || 0)}h (tự động khép)`,
+              reason: 'Tự động khép ca quên checkout khi Admin duyệt ca',
+              modified_by: req.user._id,
+              modified_by_name: req.user.full_name || 'Admin',
+              modified_at: new Date(),
+              snapshot_after: attendance.toObject ? attendance.toObject() : attendance,
+            }], session ? { session } : undefined);
+          }
+
+          if (attendance.user_id && attendance.hardware_uuid) {
+            await DeviceSession.findOneAndUpdate(
+              { user_id: attendance.user_id, device_fingerprint: attendance.hardware_uuid },
+              { is_trusted: true, last_used_at: new Date() },
+              { upsert: true, ...(session ? { session } : {}) }
+            );
+          }
+        },
+      });
 
       const populated = await Attendance.findById(id)
         .populate('user_id', 'full_name employee_code code email department_id department_ids avatar_url role')
@@ -1974,20 +1968,31 @@ const verifyFlaggedAttendance = async (req, res) => {
       });
     } else if (action === 'reject') {
       if (allowReset) {
-        await deleteAttendanceAndLog({
-          attendance,
-          actor: req.user,
-          reason: reviewer_note ? `Từ chối ca & cho phép chấm lại: ${reviewer_note}` : 'Từ chối ca cảnh báo & xóa dữ liệu để nhân viên chấm công lại',
+        await withTimesheetTransaction({
+          ...txScope,
+          fn: async (session) => {
+            await deleteAttendanceAndLog({
+              attendance,
+              actor: req.user,
+              reason: reviewer_note ? `Từ chối ca & cho phép chấm lại: ${reviewer_note}` : 'Từ chối ca cảnh báo & xóa dữ liệu để nhân viên chấm lại',
+              session,
+            });
+          },
         });
         return res.json({ message: 'Đã từ chối & xóa bản ghi thành công. Nhân viên đã có thể chấm công lại! 🗑️', id });
       } else {
-        attendance.verification_status = 'rejected';
-        attendance.is_flagged = false;
-        attendance.reviewed_by = req.user._id;
-        attendance.reviewed_at = new Date();
-        attendance.reviewer_note = reviewer_note || 'Nghi vấn gian lận / Ca không hợp lệ';
-        attendance.notes = (attendance.notes ? `${attendance.notes} | ` : '') + `Từ chối ca: ${reviewer_note || 'Nghi vấn gian lận'}`;
-        await attendance.save();
+        await withTimesheetTransaction({
+          ...txScope,
+          fn: async (session) => {
+            attendance.verification_status = 'rejected';
+            attendance.is_flagged = false;
+            attendance.reviewed_by = req.user._id;
+            attendance.reviewed_at = new Date();
+            attendance.reviewer_note = reviewer_note || 'Nghi vấn gian lận / Ca không hợp lệ';
+            attendance.notes = (attendance.notes ? `${attendance.notes} | ` : '') + `Từ chối ca: ${reviewer_note || 'Nghi vấn gian lận'}`;
+            await attendance.save(session ? { session } : undefined);
+          },
+        });
 
         const populated = await Attendance.findById(id)
           .populate('user_id', 'full_name employee_code code email department_id department_ids avatar_url role')
@@ -1996,12 +2001,17 @@ const verifyFlaggedAttendance = async (req, res) => {
         return res.json({ message: 'Đã từ chối chấm công. Ca này bị đánh dấu không hợp lệ! ❌', attendance: populated });
       }
     } else if (action === 'revert') {
-      attendance.verification_status = 'pending_review';
-      attendance.is_flagged = true;
-      attendance.reviewed_by = null;
-      attendance.reviewed_at = null;
-      attendance.reviewer_note = 'Đã hoàn tác về chờ duyệt lại';
-      await attendance.save();
+      await withTimesheetTransaction({
+        ...txScope,
+        fn: async (session) => {
+          attendance.verification_status = 'pending_review';
+          attendance.is_flagged = true;
+          attendance.reviewed_by = null;
+          attendance.reviewed_at = null;
+          attendance.reviewer_note = 'Đã hoàn tác về chờ duyệt lại';
+          await attendance.save(session ? { session } : undefined);
+        },
+      });
 
       const populated = await Attendance.findById(id)
         .populate('user_id', 'full_name employee_code code email department_id department_ids avatar_url role')
@@ -2009,16 +2019,23 @@ const verifyFlaggedAttendance = async (req, res) => {
 
       return res.json({ message: 'Đã hoàn tác ca về trạng thái Chờ duyệt! 🔄', attendance: populated });
     } else if (action === 'delete') {
-      await deleteAttendanceAndLog({
-        attendance,
-        actor: req.user,
-        reason: reviewer_note ? `Xóa ca cảnh báo: ${reviewer_note}` : 'Admin/Leader xóa ca chấm công cảnh báo',
+      await withTimesheetTransaction({
+        ...txScope,
+        fn: async (session) => {
+          await deleteAttendanceAndLog({
+            attendance,
+            actor: req.user,
+            reason: reviewer_note ? `Xóa ca cảnh báo: ${reviewer_note}` : 'Admin/Leader xóa ca chấm công cảnh báo',
+            session,
+          });
+        },
       });
       return res.json({ message: 'Đã xóa ca chấm công thành công! 🗑️', id });
-    } else {
-      return res.status(400).json({ error: 'Hành động không hợp lệ (approve, reject, revert hoặc delete).' });
     }
   } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ error: error.message });
+    }
     console.error('VerifyFlaggedAttendance error:', error);
     res.status(500).json({ error: 'Lỗi xử lý xác minh chấm công.' });
   }

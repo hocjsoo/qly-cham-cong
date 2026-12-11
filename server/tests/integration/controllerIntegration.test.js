@@ -692,10 +692,11 @@ async function runControllerIntegrationTests(assert) {
       .set('Authorization', `Bearer ${namEmpToken}`);
     assert(resProjList.status === 200, 'TC-HTTP-16.1: GET /api/projects trả về 200 OK');
 
-    // Kiểm tra cấu trúc truy vấn MongoDB đã được sửa an toàn tuyệt đối
+    // SE-8: truy vấn $or chỉ còn điều kiện members/pm_id — không còn fallback khớp pm_name theo tên
     const pmNameCond = capturedProjQuery?.$or?.find(c => c.$and);
-    assert(pmNameCond !== undefined, 'TC-HTTP-16.2: Truy vấn $or có điều kiện $and bọc pm_name và pm_id null check');
-    assert(pmNameCond.$and[0].$or[0].pm_id === null, 'TC-HTTP-16.3: Bắt buộc pm_id là null hoặc không tồn tại mới đối chiếu pm_name');
+    const pmIdCond = capturedProjQuery?.$or?.find(c => c.pm_id !== undefined);
+    assert(pmIdCond !== undefined && pmNameCond === undefined, 'TC-HTTP-16.2: Truy vấn $or chỉ còn điều kiện pm_id, không còn $and bọc pm_name (SE-8)');
+    assert(!JSON.stringify(capturedProjQuery || {}).includes('pm_name'), 'TC-HTTP-16.3: Filter dự án không chứa điều kiện định danh theo pm_name (SE-8)');
 
     capturedProjectSelect = null;
     capturedProjectPopulates = [];

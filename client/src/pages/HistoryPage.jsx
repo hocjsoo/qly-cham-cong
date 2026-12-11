@@ -126,7 +126,6 @@ export default function HistoryPage() {
 
   const startTime = settings?.work_start_time || '09:00';
   const endTime = settings?.work_end_time || '18:30';
-  const standardMinutes = (Number(settings?.work_hours_per_day) || 8) * 60;
   const fetchHolidays = useCallback((force = false) => {
     const request = beginHolidayRequest();
     if (!request) return;
@@ -523,7 +522,7 @@ export default function HistoryPage() {
                     ⏰ Giờ Làm Việc Quy Định
                   </div>
                   <div>• Ca ngày: <strong>{startTime} – {endTime}</strong> (Tính <strong>x 1.0 công</strong>)</div>
-                  <div>• Tăng ca (OT): <strong>Tính từ {endTime} trở đi</strong> (ghi nhận giờ làm thêm để công ty xem xét khen thưởng).</div>
+                  <div>• Tăng ca (OT): <strong>Từ {endTime} trở đi</strong>, tính riêng chờ Admin duyệt — không bù cho giờ đi muộn.</div>
                 </div>
 
                 {/* Rule 2: Late rules */}
@@ -532,9 +531,8 @@ export default function HistoryPage() {
                     ⚠️ Quy Định Các Mức Đi Muộn
                   </div>
                   <div>• <strong>≤ {startTime}</strong>: Đúng giờ (Tính đủ 1.0 công <code>x</code>)</div>
-                  <div>• Công chốt khi <strong>check-out</strong>, tính theo <strong>giờ vào / giờ ra</strong> (không trừ nghỉ trưa): đủ {Math.round(standardMinutes/60*10)/10}h ➔ <strong>x</strong>; thiếu X phút ➔ công = 1 − X / {standardMinutes}</div>
-                  <div>• Đi muộn nhưng ở lại đủ {Math.round(standardMinutes/60*10)/10}h ➔ <strong>không bị trừ</strong></div>
-                  <div>• Có đơn làm bù / OT được duyệt ➔ phục hồi 100% công thiếu.</div>
+                  <div>• Công tính theo giờ làm trong khung ca <strong>09:00–12:30, 14:00–18:30</strong>, không tính giờ nghỉ trưa; công chốt khi check-out.</div>
+                  <div>• Đi muộn không bù bằng tăng ca — giờ OT được tính riêng chờ Admin duyệt.</div>
                 </div>
 
                 {/* Rule 3: Leave & Explanation */}

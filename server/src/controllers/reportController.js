@@ -37,6 +37,12 @@ const isProvisionalHealHours = (rec) => (
   rec?.flag_reason === 'AUTO_HEAL_FORGOT_CHECKOUT' && rec?.verification_status === 'pending_review'
 );
 
+// SE-2: ca bị từ chối hoặc còn chờ duyệt KHÔNG tính vào bất kỳ tổng công/giờ nào.
+// Ca approved/auto_approved (và bản ghi cũ không có verification_status) giữ nguyên.
+const UNAPPROVED_VERIFICATION_STATUSES = ['rejected', 'pending_review'];
+const isExcludedFromWorkTotals = (rec) => UNAPPROVED_VERIFICATION_STATUSES.includes(rec?.verification_status);
+const countableRecords = (recs) => (recs || []).filter(rec => !isExcludedFromWorkTotals(rec));
+
 const getMonthlyReport = async (req, res) => {
   const { month, year, department_id } = req.query;
 
@@ -72,7 +78,7 @@ const getMonthlyReport = async (req, res) => {
     ]);
 
     const attByUser = {};
-    attendances.forEach(a => {
+    countableRecords(attendances).forEach(a => {
       const uid = a.user_id.toString();
       if (!attByUser[uid]) attByUser[uid] = [];
       attByUser[uid].push(a);
@@ -161,12 +167,13 @@ const getTrend = async (req, res) => {
 
     const firstMonth = monthBuckets[0]?.month;
     const lastMonth = monthBuckets[monthBuckets.length - 1]?.month;
-    const records = firstMonth && lastMonth
+    const rawRecords = firstMonth && lastMonth
       ? await Attendance.find({
           user_id: { $in: userIds },
           date: { $gte: `${firstMonth}-01`, $lte: `${lastMonth}-31` },
         })
       : [];
+    const records = countableRecords(rawRecords);
 
     const trendData = monthBuckets.map(({ month, label }) => {
       const monthRecords = records.filter(record => record.date?.startsWith(month));
@@ -209,10 +216,12 @@ const getAttendanceStats = async (req, res) => {
     const userFilter = combineUserFilters(buildActiveAttendanceUserFilter(), roleScope);
 
     const userIds = await User.find(userFilter).distinct('_id');
-    const [todayRecords, monthRecords] = await Promise.all([
+    const [rawTodayRecords, rawMonthRecords] = await Promise.all([
       Attendance.find({ user_id: { $in: userIds }, date: today }),
       Attendance.find({ user_id: { $in: userIds }, date: { $regex: `^${monthStr}` } }),
     ]);
+    const todayRecords = countableRecords(rawTodayRecords);
+    const monthRecords = countableRecords(rawMonthRecords);
 
     const totalEmployees = userIds.length;
     const presentToday = todayRecords.filter(r => r.check_in_time).length;
@@ -262,7 +271,7 @@ const getRanking = async (req, res) => {
 
     const ranked = users.map(u => {
       const uid = u._id.toString();
-      const recs = attendances.filter(a => a.user_id.toString() === uid);
+      const recs = countableRecords(attendances.filter(a => a.user_id.toString() === uid));
       const presentDays = recs.length;
       const lateDays = recs.filter(r => r.is_late).length;
       const onTimeDays = presentDays - lateDays;
@@ -324,7 +333,7 @@ const getPayroll = async (req, res) => {
 
     const payroll = users.map(u => {
       const uid = u._id.toString();
-      const recs = attendances.filter(a => a.user_id.toString() === uid);
+      const recs = countableRecords(attendances.filter(a => a.user_id.toString() === uid));
 
       const presentDays = recs.length;
       const lateDays = recs.filter(r => r.is_late).length;
@@ -408,7 +417,7 @@ const getIndividualDetailReport = async (req, res) => {
     }).sort({ date: 1 });
 
     const attMap = {};
-    attendances.forEach(a => { attMap[a.date] = a; });
+    countableRecords(attendances).forEach(a => { attMap[a.date] = a; });
 
     const weekdayNames = ['CN', 'Hai', 'Ba', 'Tư', 'Năm', 'Sáu', 'Bảy'];
 
@@ -623,7 +632,7 @@ const getLeaderboard = async (req, res) => {
     }).lean();
 
     const attByUser = {};
-    attendances.forEach(a => {
+    countableRecords(attendances).forEach(a => {
       const uid = String(a.user_id);
       if (!attByUser[uid]) attByUser[uid] = [];
       attByUser[uid].push(a);
@@ -836,6 +845,8 @@ const getLeaderboard = async (req, res) => {
 
 module.exports = {
   isProvisionalHealHours,
+  isExcludedFromWorkTotals,
+  countableRecords,
   getMonthlyReport,
   getTrend,
   getAttendanceStats,

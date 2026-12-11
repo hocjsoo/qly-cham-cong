@@ -12,8 +12,8 @@ const systemSettingSchema = new mongoose.Schema(
     // Ca làm việc chuẩn Kiến trúc ET (09:00 - 18:30)
     work_start_time: { type: String, default: '09:00' },       // Giờ vào chuẩn
     work_end_time: { type: String, default: '18:30' },         // Giờ về chuẩn
-    lunch_break_start: { type: String, default: '12:00' },     // Giờ nghỉ trưa
-    lunch_break_end: { type: String, default: '13:00' },       // Giờ hết nghỉ trưa
+    lunch_break_start: { type: String, default: '12:30' },     // Giờ nghỉ trưa (Quy chế ET-HR-2027: 12:30-14:00)
+    lunch_break_end: { type: String, default: '14:00' },       // Giờ hết nghỉ trưa
     minor_late_mins: { type: Number, default: 30 },            // Muộn nhẹ (≤ 30p, nhãn "Muộn nhẹ")
     medium_late_mins: { type: Number, default: 60 },           // Muộn vừa (> 30p, nhãn "Muộn vừa")
     work_hours_per_day: { type: Number, default: 8, min: 1, max: 16 }, // Số giờ công chuẩn/ngày (công = 1 - phút thiếu/(giờ*60))

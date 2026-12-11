@@ -7,10 +7,16 @@ const inFlightRequests = new Map();
 let cacheGeneration = 0;
 const MUTABLE_RESOURCE_PREFIXES = [
   '/announcements',
+  '/attendance',
   '/departments',
+  '/expenses',
   '/holidays',
   '/locations',
+  '/notifications',
   '/projects',
+  '/reports',
+  '/requests',
+  '/settings',
   '/tts-schedules',
   '/users',
 ];

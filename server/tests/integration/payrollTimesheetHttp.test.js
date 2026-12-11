@@ -13,6 +13,7 @@ const SystemSetting = require('../../src/models/SystemSetting');
 const Holiday = require('../../src/models/Holiday');
 const TimesheetLock = require('../../src/models/TimesheetLock');
 const PayrollTimesheetEntry = require('../../src/models/PayrollTimesheetEntry');
+const AuditLog = require('../../src/models/AuditLog');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'et_office_jwt_secret_key_2026_super_secure_test_123456';
 
@@ -109,6 +110,7 @@ async function runPayrollTimesheetHttpTests(assert) {
   const origEntryDeleteOne = PayrollTimesheetEntry.deleteOne;
   const origEntryBulkWrite = PayrollTimesheetEntry.bulkWrite;
   const origStartSession = mongoose.startSession;
+  const origAuditCreate = AuditLog.create;
 
   // Middleware tiêm store in-memory: router con gắn TRƯỚC router /api/payroll-timesheet trong stack
   const injectRouter = express.Router();
@@ -194,6 +196,10 @@ async function runPayrollTimesheetHttpTests(assert) {
     });
     return { upsertedCount: bulk.length };
   };
+
+  // BE2-1: bắt audit ghi cùng transaction (strict) để assert old/new values
+  const auditStore = [];
+  AuditLog.create = async (doc) => { const one = Array.isArray(doc) ? doc[0] : doc; auditStore.push(one); return one; };
 
   mongoose.startSession = async () => ({
     startTransaction: async () => {},
@@ -317,7 +323,8 @@ async function runPayrollTimesheetHttpTests(assert) {
     // --- DELETE /entry: trở về mặc định ---
     const removed = await request(app)
       .delete(`/api/payroll-timesheet/entry/${EMPLOYEE._id}/2026-12-03`)
-      .set('Authorization', `Bearer ${adminToken}`);
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Xóa xác nhận để kiểm thử audit' });
     assert(removed.status === 200,
       'TC-PT-HTTP-17: DELETE /entry/:userId/:date trả 200');
 
@@ -366,7 +373,8 @@ async function runPayrollTimesheetHttpTests(assert) {
 
     const lockedDelete = await request(app)
       .delete(`/api/payroll-timesheet/entry/${EMPLOYEE._id}/2026-12-03`)
-      .set('Authorization', `Bearer ${adminToken}`);
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Xóa xác nhận để kiểm thử audit' });
     assert(lockedDelete.status === 403,
       'TC-PT-HTTP-24: Tháng đã chốt công → DELETE /entry trả 403');
 
@@ -382,6 +390,62 @@ async function runPayrollTimesheetHttpTests(assert) {
       && (lockedRead.body.summary || []).every(row => row.is_locked === true),
     'TC-PT-HTTP-26: Vẫn đọc được bảng công khi đã chốt, các dòng đánh dấu is_locked');
     lockStore.length = 0;
+
+    // --- Khóa riêng theo nhân sự: chỉ chặn user đó, kể cả confirm-all ---
+    const empEntryIndex = entryStore.findIndex(item => String(item.user_id) === String(EMPLOYEE._id) && item.date === '2026-12-03');
+    if (empEntryIndex >= 0) entryStore.splice(empEntryIndex, 1);
+    lockStore.push({ user_id: EMPLOYEE._id, month: MONTH, year: YEAR, is_locked: true });
+
+    const personalLockedPut = await request(app).put('/api/payroll-timesheet/entry')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ user_id: String(EMPLOYEE._id), date: '2026-12-03', t1: 8 });
+    assert(personalLockedPut.status === 403,
+      'TC-PT-HTTP-25A: Khóa riêng nhân sự → PUT /entry của user đó trả 403');
+
+    const otherUserPut = await request(app).put('/api/payroll-timesheet/entry')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ user_id: String(EMPLOYEE2._id), date: '2026-12-04', t1: 8 });
+    assert(otherUserPut.status === 200,
+      'TC-PT-HTTP-25B: Khóa riêng nhân sự khác không chặn PUT của user chưa khóa');
+
+    const personalLockedDelete = await request(app)
+      .delete(`/api/payroll-timesheet/entry/${EMPLOYEE._id}/2026-12-03`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Xóa xác nhận để kiểm thử audit' });
+    assert(personalLockedDelete.status === 403,
+      'TC-PT-HTTP-25C: Khóa riêng nhân sự → DELETE /entry trả 403');
+
+    // Cho EMPLOYEE2 (chưa khóa) có ngày pending thật để phân biệt fail-all với ghi-lẻ:
+    // nếu confirm-all ghi từng phần, entry của EMPLOYEE2 sẽ xuất hiện dù bị 403.
+    const emp2EntryIndexEarly = entryStore.findIndex(item => String(item.user_id) === String(EMPLOYEE2._id) && item.date === '2026-12-04');
+    if (emp2EntryIndexEarly >= 0) entryStore.splice(emp2EntryIndexEarly, 1);
+    const prevAttFindFor25D = Attendance.find;
+    Attendance.find = () => createChain([
+      ...buildAttendances(),
+      {
+        _id: 'att_025d', user_id: EMPLOYEE2._id, date: '2026-12-04',
+        check_in_time: new Date('2026-12-04T09:00:00+07:00'),
+        check_out_time: new Date('2026-12-04T21:00:00+07:00'),
+        check_in_type: 'office', status: 'present', notes: null, work_units: 1, total_hours: 12, is_overnight: false,
+      },
+    ]);
+    const personalLockedConfirm = await request(app).post('/api/payroll-timesheet/confirm-suggestions')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ month: MONTH, year: YEAR });
+    Attendance.find = prevAttFindFor25D;
+    assert(personalLockedConfirm.status === 403
+      && !entryStore.some(item => String(item.user_id) === String(EMPLOYEE._id) && item.date === '2026-12-03')
+      && !entryStore.some(item => String(item.user_id) === String(EMPLOYEE2._id) && item.date === '2026-12-04'),
+    'TC-PT-HTTP-25D: confirm-all khóa riêng → 403 fail-all: không ghi cả user đã khóa lẫn user chưa khóa có pending');
+
+    lockStore.length = 0;
+    const emp2EntryIndex = entryStore.findIndex(item => String(item.user_id) === String(EMPLOYEE2._id) && item.date === '2026-12-04');
+    if (emp2EntryIndex >= 0) entryStore.splice(emp2EntryIndex, 1);
+    const restoredConfirm = await request(app).post('/api/payroll-timesheet/confirm-suggestions')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ month: MONTH, year: YEAR });
+    assert(restoredConfirm.status === 200 && restoredConfirm.body.created >= 1,
+      'TC-PT-HTTP-25E: Mở khóa → confirm-all ghi lại bình thường');
 
     // --- Export Excel ---
     const exported = await request(app).get(`/api/payroll-timesheet/export?month=${MONTH}&year=${YEAR}`)
@@ -422,6 +486,43 @@ async function runPayrollTimesheetHttpTests(assert) {
       && totalText.includes('TỔNG CỘNG')
       && footnoteText.includes('Ghi chú 3: T2–T4 chỉ tính sau khi Admin xác nhận'),
     'TC-PT-HTTP-30: Sheet Excel có tiêu đề tiếng Việt đủ cột, dòng TỔNG CỘNG và 3 dòng chú thích');
+
+    // --- BE2-1 audit atomic (mock): PUT ghi old/new, DELETE bắt buộc reason ---
+    const auditBefore = auditStore.length;
+    const putAudit1 = await request(app).put('/api/payroll-timesheet/entry')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ user_id: String(EMPLOYEE._id), date: '2026-12-05', t2: 2 });
+    const putAudit2 = await request(app).put('/api/payroll-timesheet/entry')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ user_id: String(EMPLOYEE._id), date: '2026-12-05', t2: 3 });
+    const upsertAudits = auditStore.slice(auditBefore).filter(a => a.action === 'PAYROLL_ENTRY_UPSERT');
+    assert(putAudit1.status === 200 && putAudit2.status === 200
+      && upsertAudits.length === 2
+      && upsertAudits[0].old_values === null && upsertAudits[0].new_values.t2 === 2
+      && upsertAudits[1].old_values.t2 === 2 && upsertAudits[1].new_values.t2 === 3
+      && String(upsertAudits[1].performed_by) === String(ADMIN._id)
+      && upsertAudits[1].target_id != null,
+    'TC-PT-HTTP-31: PUT /entry ghi audit PAYROLL_ENTRY_UPSERT old/new (t2 2->3) cùng performed_by',
+    JSON.stringify({ s1: putAudit1.status, s2: putAudit2.status, upsertAudits }));
+
+    const delNoReason = await request(app)
+      .delete(`/api/payroll-timesheet/entry/${EMPLOYEE._id}/2026-12-05`)
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert(delNoReason.status === 400
+      && entryStore.some(item => String(item.user_id) === String(EMPLOYEE._id) && item.date === '2026-12-05'),
+    'TC-PT-HTTP-32: DELETE /entry không reason -> 400, entry còn nguyên');
+
+    const delAuditBefore = auditStore.length;
+    const delWithReason = await request(app)
+      .delete(`/api/payroll-timesheet/entry/${EMPLOYEE._id}/2026-12-05`)
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reason: 'Nhập nhầm giờ OT' });
+    const delAudits = auditStore.slice(delAuditBefore).filter(a => a.action === 'PAYROLL_ENTRY_DELETE');
+    assert(delWithReason.status === 200 && delAudits.length === 1
+      && delAudits[0].old_values.t2 === 3
+      && delAudits[0].new_values.reason === 'Nhập nhầm giờ OT' && delAudits[0].new_values.deleted === true
+      && !entryStore.some(item => String(item.user_id) === String(EMPLOYEE._id) && item.date === '2026-12-05'),
+    'TC-PT-HTTP-33: DELETE /entry có reason -> 200 + audit PAYROLL_ENTRY_DELETE kèm old/reason');
   } finally {
     User.find = origUserFind;
     User.findOne = origUserFindOne;
@@ -438,6 +539,7 @@ async function runPayrollTimesheetHttpTests(assert) {
     PayrollTimesheetEntry.deleteOne = origEntryDeleteOne;
     PayrollTimesheetEntry.bulkWrite = origEntryBulkWrite;
     mongoose.startSession = origStartSession;
+    AuditLog.create = origAuditCreate;
     const layerIndex = app._router.stack.indexOf(injectedLayer);
     if (layerIndex >= 0) app._router.stack.splice(layerIndex, 1);
   }

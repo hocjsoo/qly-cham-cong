@@ -34,6 +34,20 @@ const buildVnThreshold = (date, clockTime, fallback = '18:30') => {
 // Giờ tối ở lại vẫn để giờ thực, Admin xác nhận sau (không tự trừ, không tự duyệt).
 const DEFAULT_LUNCH_BREAK = Object.freeze({ start: '12:30', end: '14:00' });
 
+// Lõi giao khoảng duy nhất (ms): tổng phần giao của [startMs, endMs] với các cửa sổ.
+// Mọi engine (net hours, worked units, payroll T1-T5) đều quy về đây.
+const workedMsInWindows = (startMs, endMs, windowsMs) => {
+  if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs <= startMs) return 0;
+  let total = 0;
+  (windowsMs || []).forEach(([from, to]) => {
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) return;
+    const lo = Math.max(startMs, from);
+    const hi = Math.min(endMs, to);
+    if (hi > lo) total += hi - lo;
+  });
+  return total;
+};
+
 // Số phút giao nhau giữa [check-in, check-out] và khung nghỉ trưa của ngày check-in
 const calculateLunchOverlapMinutes = (checkInDate, checkOutDate, lunchStart = DEFAULT_LUNCH_BREAK.start, lunchEnd = DEFAULT_LUNCH_BREAK.end) => {
   const checkIn = new Date(checkInDate);
@@ -44,9 +58,7 @@ const calculateLunchOverlapMinutes = (checkInDate, checkOutDate, lunchStart = DE
   const end = buildVnThreshold(checkIn, lunchEnd, DEFAULT_LUNCH_BREAK.end);
   if (!start || !end || end <= start) return 0;
 
-  const from = Math.max(checkIn.getTime(), start.getTime());
-  const to = Math.min(checkOut.getTime(), end.getTime());
-  return to > from ? Math.round((to - from) / (1000 * 60)) : 0;
+  return Math.round(workedMsInWindows(checkIn.getTime(), checkOut.getTime(), [[start.getTime(), end.getTime()]]) / (1000 * 60));
 };
 
 // Tổng giờ làm việc = (ra − vào) − giờ nghỉ trưa thực tế nằm trong ca
@@ -134,14 +146,6 @@ const DEFAULT_SHIFT_WINDOWS = Object.freeze({
   workEnd: '18:30',
 });
 
-// Đổi "HH:mm" thành số phút tính từ 00:00 (fallback khi chuỗi không hợp lệ)
-const clockToMinutes = (value, fallback = 0) => {
-  const candidate = typeof value === 'string' ? value.trim() : '';
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec(candidate);
-  if (!match) return fallback;
-  return Number(match[1]) * 60 + Number(match[2]);
-};
-
 const calculateWorkedWorkUnits = (checkInDate, checkOutDate, options = {}) => {
   const {
     standardMinutes = 480,
@@ -169,13 +173,10 @@ const calculateWorkedWorkUnits = (checkInDate, checkOutDate, options = {}) => {
     return { workedMinutes: 0, missingMinutes: std, workUnits: 0 };
   }
 
-  const overlapMs = (from, to) => {
-    const start = Math.max(checkIn.getTime(), from.getTime());
-    const end = Math.min(checkOut.getTime(), to.getTime());
-    return end > start ? end - start : 0;
-  };
-
-  const workedMs = overlapMs(morningStart, morningEnd) + overlapMs(afternoonStart, afternoonEnd);
+  const workedMs = workedMsInWindows(checkIn.getTime(), checkOut.getTime(), [
+    [morningStart.getTime(), morningEnd.getTime()],
+    [afternoonStart.getTime(), afternoonEnd.getTime()],
+  ]);
   const workedMinutes = Math.min(std, Math.round(workedMs / (1000 * 60)));
   const missingMinutes = Math.max(0, std - workedMinutes);
   const workUnits = Math.max(0, Math.round((1 - missingMinutes / std) * 10000) / 10000);
@@ -199,12 +200,165 @@ const normalizeHolidayMultiplier = (value, fallback = 1.5) => {
   return [1.5, 1.75, 2, 3].includes(numericValue) ? numericValue : fallback;
 };
 
+// Admin đã ghi đè ký hiệu công thủ công (notes chứa [X] / [0,875X] / [1,5X]...) thì mọi luồng
+// tự động (check-in, check-out, override giờ) KHÔNG được ghi đè work_units đã chốt.
+const EXPLICIT_SYMBOL_MARKERS = ['[X]', '[0,5X]', '[1,5X]', '[1.5X]', '[1,75X]', '[1.75X]', '[2X]', '[2.0X]', '[3X]', '[3.0X]'];
+const hasExplicitSymbolOverride = (notes) => {
+  const upper = String(notes || '').toUpperCase();
+  if (EXPLICIT_SYMBOL_MARKERS.some(marker => upper.includes(marker))) return true;
+  // Ký hiệu công trừ động: [0,875X] / [0.875X] / [0,75X]...
+  return /\[0[.,]\d+X\]/.test(upper);
+};
+
+// Phân loại mức đi muộn theo quy định công ty chuẩn múi giờ +07:00 (Ca 09:00 - 18:30)
+// [21/10/2026] Đi muộn KHÔNG trừ công ngay: chỉ ghi nhận nhãn + số phút muộn (tạm tính 1.0 công).
+// Công thực tế được chốt khi check-out theo GIỜ LÀM THỰC TẾ (calculateWorkedWorkUnits):
+// "muộn mà tăng ca đủ giờ thì không bị trừ, chỉ làm không đủ 8 tiếng mới trừ".
+function calculateLateTier(checkInDate, workStartStr = '09:00', minorMins = 30, mediumMins = 60) {
+  if (!checkInDate) {
+    return {
+      is_late: false,
+      late_minutes: 0,
+      late_tier: 'on_time',
+      label: 'Chưa check-in',
+      work_units: 0,
+      credit_symbol: ''
+    };
+  }
+
+  const checkIn = new Date(checkInDate);
+  if (isNaN(checkIn.getTime())) {
+    return {
+      is_late: false,
+      late_minutes: 0,
+      late_tier: 'on_time',
+      label: 'Thời gian không hợp lệ',
+      work_units: 0,
+      credit_symbol: ''
+    };
+  }
+
+  const dateStr = checkIn.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
+  const timePart = (workStartStr && typeof workStartStr === 'string' && workStartStr.includes(':')) ? workStartStr.trim() : '09:00';
+  const [startH, startM] = timePart.split(':').map(s => String(s).padStart(2, '0'));
+
+  // Mốc bắt đầu ca làm việc chuẩn theo múi giờ Việt Nam +07:00
+  const targetDate = new Date(`${dateStr}T${startH}:${startM}:00+07:00`);
+
+  const diffMs = checkIn.getTime() - targetDate.getTime();
+  const diffMins = Math.floor(diffMs / (1000 * 60));
+
+  // Mốc cutoff giảm công ĐỘC LẬP cố định 09:30:00 (chuẩn múi giờ VN +07:00)
+  const cutoff0930Ms = new Date(`${dateStr}T09:30:00+07:00`).getTime();
+
+  // Tier cảnh báo muộn nhẹ / muộn vừa (phục vụ hiển thị nhãn)
+  const minorMinutesNum = Number(minorMins ?? 30);
+  const mediumMinutesNum = Number(mediumMins ?? 60);
+
+  if (diffMs <= 0) {
+    return {
+      is_late: false,
+      late_minutes: 0,
+      late_tier: 'on_time',
+      label: `Đúng giờ (≤ ${timePart})`,
+      work_units: 1.0,
+      credit_symbol: 'x'
+    };
+  } else if (checkIn.getTime() <= cutoff0930Ms) {
+    return {
+      is_late: true,
+      late_minutes: diffMins,
+      late_tier: diffMins <= minorMinutesNum ? 'late_minor' : 'late_medium',
+      label: `Muộn nhẹ (+${diffMins}p)`,
+      work_units: 1.0,
+      credit_symbol: 'x'
+    };
+  } else {
+    return {
+      is_late: true,
+      late_minutes: diffMins,
+      late_tier: diffMins <= mediumMinutesNum ? 'late_medium' : 'late_severe',
+      label: `Muộn (+${diffMins}p)`,
+      work_units: 1.0,
+      credit_symbol: 'x'
+    };
+  }
+}
+
+// Mọi trường suy diễn của Attendance tính MỘT chỗ (checkout là nguồn semantics):
+// total/OT/early/overnight từ calculateAttendanceMetrics; work_units theo nhánh
+// ngày lễ (mint multiplier) / loại miễn trừ (wfh/site/client) / ghi đè thủ công;
+// OT xuyên ngày chờ duyệt, OT cùng ngày tự duyệt. workUnits=null nghĩa là giữ nguyên
+// giá trị cũ. `settings` là SystemSetting (hoặc shift_snapshot có cùng shape).
+// Trả kèm `snapshot` để lưu vào Attendance.shift_snapshot lúc chốt ca (OP-13).
+const calculateDerivedAttendance = ({
+  checkInTime, checkOutTime, checkInType, notes, settings,
+  holidayMultiplier, isHoliday = false,
+} = {}) => {
+  const workStartTime = settings?.work_start_time || DEFAULT_SHIFT_WINDOWS.workStart;
+  const workEndTime = settings?.work_end_time || '18:30';
+  const otStartTime = settings?.ot_start_time || '18:30';
+  const lunchStart = settings?.lunch_break_start || DEFAULT_SHIFT_WINDOWS.lunchStart;
+  const lunchEnd = settings?.lunch_break_end || DEFAULT_SHIFT_WINDOWS.lunchEnd;
+  const workHoursPerDay = Number(settings?.work_hours_per_day) || 8;
+
+  const hasOut = Boolean(checkOutTime) && !Number.isNaN(new Date(checkOutTime).getTime());
+  const metrics = hasOut
+    ? calculateAttendanceMetrics(checkInTime, checkOutTime, { workEndTime, otStartTime, lunchStart, lunchEnd })
+    : { totalHours: 0, otHours: 0, isEarlyLeave: false, earlyMinutes: 0, isOvernight: false };
+
+  let workUnits = null;
+  if (isHoliday) {
+    if (!hasExplicitSymbolOverride(notes)) workUnits = normalizeHolidayMultiplier(holidayMultiplier);
+  } else if (!['wfh', 'site', 'client'].includes(checkInType) && !hasExplicitSymbolOverride(notes)) {
+    workUnits = calculateWorkedWorkUnits(checkInTime, checkOutTime, {
+      standardMinutes: workHoursPerDay * 60,
+      workStart: workStartTime,
+      lunchStart,
+      lunchEnd,
+      workEnd: settings?.work_end_time || DEFAULT_SHIFT_WINDOWS.workEnd,
+    }).workUnits;
+  }
+
+  let otFields;
+  if (metrics.isOvernight) {
+    otFields = metrics.otHours > 0
+      ? { ot_hours: 0, ot_hours_proposed: metrics.otHours, ot_status: 'pending_approval' }
+      : { ot_hours: 0, ot_hours_proposed: 0, ot_status: 'none' };
+  } else {
+    otFields = {
+      ot_hours: metrics.otHours,
+      ot_hours_proposed: metrics.otHours,
+      ot_status: metrics.otHours > 0 ? 'auto_approved' : 'none',
+    };
+  }
+
+  return {
+    totalHours: Math.max(0, metrics.totalHours || 0),
+    otHours: metrics.otHours,
+    isEarlyLeave: metrics.isEarlyLeave,
+    earlyMinutes: metrics.earlyMinutes,
+    isOvernight: metrics.isOvernight,
+    workUnits,
+    ...otFields,
+    snapshot: {
+      work_start_time: workStartTime,
+      work_end_time: workEndTime,
+      ot_start_time: otStartTime,
+      work_hours_per_day: workHoursPerDay,
+      lunch_break_start: lunchStart,
+      lunch_break_end: lunchEnd,
+    },
+  };
+};
+
 module.exports = {
   VN_TIME_ZONE,
   getVnDateString,
   isOvernightShift,
   normalizeClockTime,
   buildVnThreshold,
+  workedMsInWindows,
   calculateRawTotalHours,
   calculateLunchOverlapMinutes,
   calculateNetTotalHours,
@@ -213,8 +367,10 @@ module.exports = {
   calculateAttendanceMetrics,
   calculateWorkedWorkUnits,
   DEFAULT_SHIFT_WINDOWS,
-  clockToMinutes,
   formatWorkUnitSymbol,
   formatDurationHoursMinutes,
   normalizeHolidayMultiplier,
+  hasExplicitSymbolOverride,
+  calculateLateTier,
+  calculateDerivedAttendance,
 };

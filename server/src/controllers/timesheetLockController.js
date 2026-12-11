@@ -6,7 +6,9 @@ const TimesheetLock = require('../models/TimesheetLock');
 const AttendanceAuditLog = require('../models/AttendanceAuditLog');
 const SystemSetting = require('../models/SystemSetting');
 const Holiday = require('../models/Holiday');
+const PayrollTimesheetEntry = require('../models/PayrollTimesheetEntry');
 const { getActiveEmploymentFilter, isInactiveEmploymentStatus } = require('../utils/employmentStatus');
+const { buildMonthPayload } = require('../services/payrollTimesheetService');
 
 // Map symbol to status / check_in_type / work_units for override
 const SYMBOL_TO_STATUS_MAP = {
@@ -41,6 +43,7 @@ const {
   formatWorkUnitSymbol,
   resolveStructuredTimesheetSymbol,
   resolveLegacyNotesSymbol,
+  resolveTimesheetSymbol,
 } = require('../utils/timesheetSymbol');
 
 // Helper kiểm tra topology MongoDB:
@@ -169,7 +172,9 @@ const getFullMatrix = async (req, res) => {
     // Xây dựng Bảng Tổng Hợp Nhân Sự Khớp 100% ET_Staff 2026
     const staffRows = users.map((u, idx) => {
       const uIdStr = String(u._id);
-      const userAtts = attendances.filter(a => String(a.user_id) === uIdStr);
+      // SE-2: ca rejected/pending_review không lên bảng công, không vào tổng OT/muộn/sớm
+      const userAtts = attendances.filter(a => String(a.user_id) === uIdStr
+        && !['rejected', 'pending_review'].includes(a.verification_status));
       const attDateMap = {};
       userAtts.forEach(a => { attDateMap[a.date] = a; });
 
@@ -237,21 +242,7 @@ const getFullMatrix = async (req, res) => {
 
         // Source of Truth: Dữ liệu chấm công hiện tại trong Attendance (bao gồm cả khi Admin đã sửa hoặc đơn từ mới duyệt)
         if (att) {
-          const notes = (att.notes || '').toUpperCase();
-          symbol = resolveStructuredTimesheetSymbol(att, hd.isHoliday);
-
-          // Backward compatibility for legacy rows that encoded their category
-          // only in notes. Structured status/work_units above always wins.
-          if (symbol === null) {
-            const legacySymbol = resolveLegacyNotesSymbol(att, notes);
-            if (legacySymbol) symbol = legacySymbol;
-            else if (notes.includes('[0,75X]') || notes.includes('[0.75X]') || notes.includes('0,75X') || notes.includes('0.75X')) symbol = '0,75x';
-            else if (notes.includes('[0,5X]') || notes.includes('[0.5X]') || notes.includes('0,5X') || notes.includes('0.5X')) symbol = '0,5x';
-            else if (notes.includes('[X]') || att.total_hours >= 7.5) symbol = 'x';
-            else if (att.total_hours >= 5.5) symbol = '0,75x';
-            else if (att.total_hours > 0) symbol = '0,5x';
-            else symbol = '';
-          }
+          symbol = resolveTimesheetSymbol(att, hd.isHoliday);
 
           if (symbol === 'CT2') ct_foreign += 1;
           else if (symbol === 'CT1') ct_domestic += 1;
@@ -372,6 +363,37 @@ const getFullMatrix = async (req, res) => {
   }
 };
 
+// OP-3: đóng băng T1/T5 hiệu lực tại thời điểm chốt tháng. Chỉ ngày có entry
+// hoặc giờ vào/ra mới ghi frozen (ngày trống không tạo entry — giữ invariant
+// QA5-3 và confirmed semantics). Đọc payload TRƯỚC khi lock commit nên effective
+// là giá trị sống đúng tại thời điểm chốt.
+const freezeMonth = async ({ month, year, userId, session }) => {
+  const payload = await buildMonthPayload({ month, year });
+  const ops = [];
+  (payload.days || []).forEach(day => {
+    if (userId && String(day.user_id) !== String(userId)) return;
+    if (!day.entry && !day.check_in && !day.check_out) return;
+    ops.push({
+      updateOne: {
+        filter: { user_id: day.user_id, date: day.date },
+        update: {
+          $set: { frozen_t1: toNumber(day.effective?.t1), frozen_t5: toNumber(day.effective?.t5) },
+          $setOnInsert: { user_id: day.user_id, date: day.date },
+        },
+        upsert: true,
+      },
+    });
+  });
+  if (ops.length > 0) {
+    await PayrollTimesheetEntry.bulkWrite(ops, session ? { session } : undefined);
+  }
+};
+
+const toNumber = (value) => {
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
 // POST /api/timesheet-lock/toggle - Chốt / Mở chốt công
 const toggleLock = async (req, res) => {
   const { month, year, user_id, is_locked, note } = req.body;
@@ -381,26 +403,43 @@ const toggleLock = async (req, res) => {
   }
 
   try {
-    const filter = {
-      month: parseInt(month, 10),
-      year: parseInt(year, 10),
-      user_id: user_id || null,
+    const monthNum = parseInt(month, 10);
+    const yearNum = parseInt(year, 10);
+    const doToggle = async (session) => {
+      const rec = await TimesheetLock.findOneAndUpdate(
+        { month: monthNum, year: yearNum, user_id: user_id || null },
+        {
+          month: monthNum,
+          year: yearNum,
+          user_id: user_id || null,
+          is_locked: Boolean(is_locked),
+          locked_by: req.user._id,
+          locked_by_name: req.user.full_name,
+          locked_at: new Date(),
+          note: note || (is_locked ? 'Chốt công' : 'Mở chốt công'),
+        },
+        { upsert: true, new: true, ...(session ? { session } : {}) }
+      );
+      // Đóng băng cùng transaction với việc chốt (chỉ DB thật; mock suite bỏ qua).
+      if (Boolean(is_locked) && mongoose.connection.readyState === 1) {
+        await freezeMonth({ month: monthNum, year: yearNum, userId: user_id || null, session });
+      }
+      return rec;
     };
 
-    const record = await TimesheetLock.findOneAndUpdate(
-      filter,
-      {
-        month: parseInt(month, 10),
-        year: parseInt(year, 10),
-        user_id: user_id || null,
-        is_locked: Boolean(is_locked),
-        locked_by: req.user._id,
-        locked_by_name: req.user.full_name,
-        locked_at: new Date(),
-        note: note || (is_locked ? 'Chốt công' : 'Mở chốt công'),
-      },
-      { upsert: true, new: true }
-    );
+    // Không dùng withTimesheetTransaction: guard của nó sẽ chặn chính thao tác
+    // mở khóa (403 khi đang locked). Transaction thủ công cho toggle + freeze.
+    let record;
+    if (mongoose.connection.readyState === 1) {
+      const session = await mongoose.startSession();
+      try {
+        record = await session.withTransaction(() => doToggle(session));
+      } finally {
+        await session.endSession();
+      }
+    } else {
+      record = await doToggle(null);
+    }
 
     res.json({
       message: is_locked ? 'Đã chốt bảng công thành công 🔒' : 'Đã mở chốt bảng công 🔓',

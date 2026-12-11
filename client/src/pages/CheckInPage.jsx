@@ -12,67 +12,10 @@ import useAuthStore from '../stores/authStore';
 import useSettingsStore from '../stores/settingsStore';
 import HeaderActions from '../components/HeaderActions';
 import { getDeviceFingerprint } from '../utils/deviceFingerprint';
+import { compressImageFile as compressSelfieFile } from '../utils/compressImage';
 
 let moduleCheckInCache = null;
 let moduleCheckInTime = 0;
-
-const MAX_SELFIE_SOURCE_BYTES = 25 * 1024 * 1024;
-const MAX_SELFIE_UPLOAD_BYTES = 1024 * 1024;
-
-const getDataUrlPayloadBytes = value => {
-  const payload = String(value || '').split(',', 2)[1] || '';
-  return Math.max(0, Math.floor((payload.length * 3) / 4) - ((payload.match(/=*$/)?.[0]?.length) || 0));
-};
-
-const readFileAsDataUrl = file => new Promise((resolve, reject) => {
-  const reader = new FileReader();
-  reader.onload = () => typeof reader.result === 'string'
-    ? resolve(reader.result)
-    : reject(new Error('Không thể đọc dữ liệu ảnh'));
-  reader.onerror = () => reject(new Error('Lỗi đọc tệp ảnh'));
-  reader.readAsDataURL(file);
-});
-
-const compressSelfieFile = async file => {
-  if (file.size > MAX_SELFIE_SOURCE_BYTES) {
-    throw new Error('Ảnh vượt quá 25 MB. Vui lòng chụp lại ở độ phân giải thấp hơn');
-  }
-
-  const source = await readFileAsDataUrl(file);
-  const image = await new Promise((resolve, reject) => {
-    const preview = new Image();
-    preview.onload = () => resolve(preview);
-    preview.onerror = () => reject(new Error('Định dạng ảnh này chưa được trình duyệt hỗ trợ'));
-    preview.src = source;
-  });
-
-  if (!image.naturalWidth || !image.naturalHeight) {
-    throw new Error('Ảnh không có kích thước hợp lệ');
-  }
-
-  const canvas = document.createElement('canvas');
-  const context = canvas.getContext('2d');
-  if (!context) throw new Error('Trình duyệt không thể xử lý ảnh. Vui lòng thử lại');
-
-  const attempts = [
-    { maxDimension: 800, quality: 0.82 },
-    { maxDimension: 800, quality: 0.68 },
-    { maxDimension: 640, quality: 0.72 },
-    { maxDimension: 480, quality: 0.68 },
-  ];
-
-  for (const { maxDimension, quality } of attempts) {
-    const scale = Math.min(1, maxDimension / Math.max(image.naturalWidth, image.naturalHeight));
-    canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
-    context.clearRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(image, 0, 0, canvas.width, canvas.height);
-    const result = canvas.toDataURL('image/jpeg', quality);
-    if (getDataUrlPayloadBytes(result) <= MAX_SELFIE_UPLOAD_BYTES) return result;
-  }
-
-  throw new Error('Ảnh vẫn quá lớn sau khi tối ưu. Vui lòng chụp lại');
-};
 
 const LATE_TIERS = {
   on_time:     { label: 'Đúng giờ',                  cls: 'badge--success', icon: '✅' },
@@ -169,16 +112,35 @@ export default function CheckInPage() {
   const [isAfterOtThreshold, setIsAfterOtThreshold] = useState(() => new Date().getHours() >= 18);
 
   // GPS state
-  const [gpsPosition, setGpsPosition] = useState(null);  // { lat, lng, accuracy }
+  const [gpsPosition, setGpsPosition] = useState(null);  // { lat, lng, accuracy, acquiredAt }
   const [gpsLoading, setGpsLoading] = useState(false);
   const [gpsError, setGpsError] = useState(null);
 
   // Anti-fraud Step-Up Selfie state & Photo Fallback state
   const [showSelfieModal, setShowSelfieModal] = useState(false);
+  // FE-4: lựa chọn khi ngoài bán kính hiện thành khối cố định, không nằm trong toast tự huỷ.
+  const [showOutsideChoice, setShowOutsideChoice] = useState(false);
   const [selfieReason, setSelfieReason] = useState('');
   const [selfieImage, setSelfieImage] = useState(null);
   const [compressingSelfie, setCompressingSelfie] = useState(false);
   const fileInputRef = useRef(null);
+  const selfiePrimaryBtnRef = useRef(null);
+
+  useEffect(() => {
+    if (!showSelfieModal) return undefined;
+    const timer = setTimeout(() => selfiePrimaryBtnRef.current?.focus(), 50);
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && !submitting && !compressingSelfie) {
+        setShowSelfieModal(false);
+        setSelfieImage(null);
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showSelfieModal, submitting, compressingSelfie]);
 
   // Collapsible Widgets states for clean mobile view
   const [showQuickRequests, setShowQuickRequests] = useState(false);
@@ -295,10 +257,11 @@ export default function CheckInPage() {
     }
   }, [checkInCacheKey, fetchSystemSettings, user]);
 
-  const acquireGPS = useCallback(() => {
+  const acquireGPS = useCallback(() => new Promise((resolve) => {
     if (!navigator.geolocation) {
       setGpsError('Trình duyệt không hỗ trợ GPS Geolocation.');
       toast.error('Trình duyệt không hỗ trợ GPS Geolocation.');
+      resolve(null);
       return;
     }
     setGpsLoading(true);
@@ -306,12 +269,15 @@ export default function CheckInPage() {
 
     navigator.geolocation.getCurrentPosition(
       (pos) => {
-        setGpsPosition({
+        const next = {
           lat: pos.coords.latitude,
           lng: pos.coords.longitude,
           accuracy: Math.round(pos.coords.accuracy),
-        });
+          acquiredAt: Date.now(),
+        };
+        setGpsPosition(next);
         setGpsLoading(false);
+        resolve(next);
       },
       (err) => {
         setGpsLoading(false);
@@ -321,10 +287,16 @@ export default function CheckInPage() {
         else if (err.code === 3) msg = 'Quá thời gian chờ lấy vị trí GPS (Timeout).';
         setGpsError(msg);
         toast.error(msg, { duration: 6000 });
+        resolve(null);
       },
       { enableHighAccuracy: true, timeout: 12000, maximumAge: 0 }
     );
-  }, []);
+  }), []);
+
+  const ensureFreshGPS = useCallback(async (current) => {
+    if (current && Date.now() - (current.acquiredAt || 0) <= 60000) return current;
+    return acquireGPS();
+  }, [acquireGPS]);
 
   useEffect(() => {
     acquireGPS();
@@ -345,7 +317,6 @@ export default function CheckInPage() {
       const base64 = await compressSelfieFile(file);
 
       setSelfieImage(base64);
-      await handleCheckIn(base64);
     } catch (compressErr) {
       console.error('Selfie processing error:', compressErr);
       toast.error(compressErr?.message || 'Không tải được ảnh selfie');
@@ -358,8 +329,13 @@ export default function CheckInPage() {
   const handleCheckIn = async (overrideSelfie = null, overrideType = null) => {
     const checkInType = overrideType || (isOutsideOffice ? outsideType : 'office');
 
-    if (!gpsPosition) {
+    const currentGPS = await ensureFreshGPS(gpsPosition);
+    if (!currentGPS) {
       toast.error('Bắt buộc có vị trí GPS để chấm công. Vui lòng bật quyền định vị trên thiết bị!');
+      return;
+    }
+    if (currentGPS.accuracy > 100) {
+      toast.error(`Độ chính xác GPS ±${currentGPS.accuracy}m vượt quá 100m. Vui lòng bấm "Lấy vị trí lại" rồi thử lại.`, { duration: 8000 });
       return;
     }
 
@@ -373,8 +349,10 @@ export default function CheckInPage() {
       }
 
       const payload = {
-        lat: gpsPosition.lat,
-        lng: gpsPosition.lng,
+        lat: currentGPS.lat,
+        lng: currentGPS.lng,
+        accuracy: currentGPS.accuracy,
+        gps_acquired_at: new Date(currentGPS.acquiredAt).toISOString(),
         type: checkInType,
         project_id: (isOutsideOffice && outsideType === 'site') ? (selectedProject || null) : null,
         note: note.trim() || null,
@@ -424,27 +402,7 @@ export default function CheckInPage() {
         toast.error(errorMsg, { duration: 6000 });
       } else if (errorData?.suggest_business_trip || errorData?.suggest_selfie_supplement || errorData?.suggest_photo_fallback) {
         toast.error(errorMsg, { duration: 8000 });
-        setTimeout(() => {
-          toast((t) => (
-            <div>
-              <div style={{ fontWeight: 600, marginBottom: '6px' }}>Vị trí ngoài bán kính! Chọn phương án tiếp tục:</div>
-              <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap' }}>
-                <button className="btn btn--primary" style={{ flex: 1, fontSize: '11px', padding: '6px' }}
-                  onClick={() => {
-                    toast.dismiss(t.id);
-                    setSelfieReason('Chụp ảnh selfie xác thực vị trí ngoài bán kính văn phòng');
-                    setShowSelfieModal(true);
-                  }}>
-                  📸 Chụp ảnh Selfie xác thực
-                </button>
-                <button className="btn btn--ghost" style={{ flex: 1, fontSize: '11px', padding: '6px' }}
-                  onClick={() => { toast.dismiss(t.id); setTimeout(() => handleCheckIn(null, 'wfh'), 100); }}>
-                  🏠 Chấm WFH
-                </button>
-              </div>
-            </div>
-          ), { duration: 9000 });
-        }, 500);
+        setShowOutsideChoice(true);
       } else {
         toast.error(errorData?.error || 'Lỗi chấm công');
       }
@@ -454,16 +412,22 @@ export default function CheckInPage() {
   };
 
   const handleCheckOut = async () => {
-    if (!gpsPosition) {
-      toast.error('Cần có GPS để check-out.');
-      acquireGPS();
+    const currentGPS = await ensureFreshGPS(gpsPosition);
+    if (!currentGPS) {
+      toast.error('Cần có GPS để check-out. Vui lòng bật quyền định vị rồi thử lại.');
+      return;
+    }
+    if (currentGPS.accuracy > 100) {
+      toast.error(`Độ chính xác GPS ±${currentGPS.accuracy}m vượt quá 100m. Vui lòng bấm "Lấy vị trí lại" rồi thử lại.`, { duration: 8000 });
       return;
     }
     setSubmitting(true);
     try {
       const { data } = await api.post('/attendance/checkout', {
-        lat: gpsPosition.lat,
-        lng: gpsPosition.lng,
+        lat: currentGPS.lat,
+        lng: currentGPS.lng,
+        accuracy: currentGPS.accuracy,
+        gps_acquired_at: new Date(currentGPS.acquiredAt).toISOString(),
         note: null,
       });
       toast.success(data.message);
@@ -761,7 +725,7 @@ export default function CheckInPage() {
                   <span><strong>Ca làm việc:</strong> {shiftStart} – {shiftEnd}</span>
                 </div>
                 <span style={{ color: 'var(--text-muted)', fontSize: '11px' }}>
-                  Đi muộn quá 30p tính trừ 0.25 công nếu không có giải trình được duyệt
+                  Công tính trong ca 09:00–12:30 &amp; 14:00–18:30; đi muộn không bù bằng OT
                 </span>
               </div>
 
@@ -792,6 +756,11 @@ export default function CheckInPage() {
                               : `📍 GPS: ${gpsPosition.lat.toFixed(4)}, ${gpsPosition.lng.toFixed(4)}`}
                         </div>
                         <div style={{ fontSize: '10px', color: 'var(--text-muted)' }}>Độ chính xác: ±{gpsPosition.accuracy}m</div>
+                        {gpsPosition.accuracy > 100 && (
+                          <div style={{ fontSize: '10px', color: 'var(--red)', fontWeight: 700 }}>
+                            ⚠️ Độ chính xác vượt quá 100m — chưa thể chấm công. Vui lòng bấm "Lấy vị trí lại".
+                          </div>
+                        )}
                       </>
                     ) : gpsError ? (
                       <div style={{ fontSize: '12px', color: 'var(--red)', fontWeight: 600 }}>{gpsError}</div>
@@ -806,7 +775,7 @@ export default function CheckInPage() {
                   className="btn btn--ghost"
                   style={{ padding: '4px 10px', fontSize: '11px', flexShrink: 0 }}
                 >
-                  <Crosshair size={13} /> {gpsLoading ? 'Đang lấy...' : 'Làm mới'}
+                  <Crosshair size={13} /> {gpsLoading ? 'Đang lấy...' : (gpsPosition && gpsPosition.accuracy > 100) ? 'Lấy vị trí lại' : 'Làm mới'}
                 </button>
               </div>
 
@@ -1040,6 +1009,31 @@ export default function CheckInPage() {
                         onChange={e => setNote(e.target.value)}
                         style={{ fontSize: '12px' }}
                       />
+                    </div>
+                  )}
+
+                  {showOutsideChoice && (
+                    <div style={{ background: 'var(--yellow-soft)', border: '1px solid var(--yellow)', borderRadius: '12px', padding: '12px', marginBottom: '10px' }}>
+                      <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '4px' }}>⚠️ Vị trí ngoài bán kính! Chọn phương án tiếp tục:</div>
+                      <div style={{ fontSize: '12px', color: 'var(--text-secondary)', marginBottom: '10px', lineHeight: 1.5 }}>Chụp selfie để xác thực vị trí, hoặc chấm WFH nếu đang làm việc tại nhà.</div>
+                      <div style={{ display: 'flex', gap: '8px', flexDirection: 'column' }}>
+                        <button
+                          className="btn btn--primary btn--full"
+                          onClick={() => {
+                            setShowOutsideChoice(false);
+                            setSelfieReason('Chụp ảnh selfie xác thực vị trí ngoài bán kính văn phòng');
+                            setShowSelfieModal(true);
+                          }}
+                        >
+                          📸 Chụp ảnh Selfie xác thực
+                        </button>
+                        <button
+                          className="btn btn--ghost btn--full"
+                          onClick={() => { setShowOutsideChoice(false); setTimeout(() => handleCheckIn(null, 'wfh'), 100); }}
+                        >
+                          🏠 Chấm WFH
+                        </button>
+                      </div>
                     </div>
                   )}
 
@@ -1517,7 +1511,7 @@ export default function CheckInPage() {
                 onClick={() => setSelectedBirthday(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1628,7 +1622,7 @@ export default function CheckInPage() {
                 onClick={() => setSelectedAnniversary(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1740,7 +1734,7 @@ export default function CheckInPage() {
                 onClick={() => setSelectedHoliday(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1820,7 +1814,7 @@ export default function CheckInPage() {
                 onClick={() => setSelectedAnnouncement(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1881,10 +1875,10 @@ export default function CheckInPage() {
       {/* Anti-fraud Step-Up Selfie Modal */}
       {showSelfieModal && (
         <div className="modal-overlay" style={{ zIndex: 1000 }}>
-          <div className="modal-sheet animate-slide-up" style={{ maxWidth: '440px', margin: '0 auto', textAlign: 'center', padding: '24px' }}>
+          <div role="dialog" aria-modal="true" aria-labelledby="selfie-dialog-title" tabIndex={-1} className="modal-sheet animate-slide-up" style={{ maxWidth: '440px', margin: '0 auto', textAlign: 'center', padding: '24px' }}>
             <div className="modal-sheet__handle" />
             <div style={{ fontSize: '36px', marginBottom: '8px' }}>📸</div>
-            <div style={{ fontWeight: 800, fontSize: '17px', color: 'var(--text)', marginBottom: '8px' }}>
+            <div id="selfie-dialog-title" style={{ fontWeight: 800, fontSize: '17px', color: 'var(--text)', marginBottom: '8px' }}>
               Xác thực khuôn mặt chấm công
             </div>
             <div style={{ fontSize: '12px', color: '#dc2626', background: '#fef2f2', padding: '10px 14px', borderRadius: '10px', border: '1px solid #fecaca', marginBottom: '18px', lineHeight: 1.4, textAlign: 'left' }}>
@@ -1903,24 +1897,51 @@ export default function CheckInPage() {
             {selfieImage ? (
               <div style={{ marginBottom: '18px' }}>
                 <img src={selfieImage} alt="Selfie Verification" style={{ width: '130px', height: '130px', objectFit: 'cover', borderRadius: '50%', border: '4px solid #10b981', margin: '0 auto', boxShadow: '0 4px 12px rgba(16,185,129,0.2)' }} />
-                <div style={{ fontSize: '12px', color: '#059669', marginTop: '6px', fontWeight: 700 }}>✓ Đã chụp ảnh xác thực thành công</div>
+                <div style={{ fontSize: '12px', color: '#059669', marginTop: '6px', fontWeight: 700 }}>✓ Kiểm tra ảnh — bấm "Xác nhận gửi" để chấm công, hoặc "Chụp lại" nếu chưa rõ mặt.</div>
               </div>
             ) : null}
 
             <div style={{ display: 'flex', gap: '10px', justifyContent: 'center' }}>
-              <button onClick={() => setShowSelfieModal(false)} disabled={submitting || compressingSelfie} className="btn btn--ghost" style={{ flex: 1 }}>Hủy</button>
-              <button
-                onClick={() => fileInputRef.current?.click()}
-                disabled={submitting || compressingSelfie}
-                className="btn btn--primary"
-                style={{ flex: 2, gap: '6px', fontSize: '13px' }}
-              >
-                {submitting || compressingSelfie ? (
-                  <><span className="spinner" /> {compressingSelfie ? 'Đang xử lý ảnh...' : 'Đang gửi...'}</>
-                ) : (
-                  <>📷 Chụp ảnh & Hoàn tất</>
-                )}
-              </button>
+              <button onClick={() => { setShowSelfieModal(false); setSelfieImage(null); }} disabled={submitting || compressingSelfie} className="btn btn--ghost" style={{ flex: 1 }}>Hủy</button>
+              {selfieImage ? (
+                <>
+                  <button
+                    onClick={() => { setSelfieImage(null); fileInputRef.current?.click(); }}
+                    disabled={submitting || compressingSelfie}
+                    className="btn btn--ghost"
+                    style={{ flex: 1, fontSize: '13px' }}
+                  >
+                    📷 Chụp lại
+                  </button>
+                  <button
+                    ref={selfiePrimaryBtnRef}
+                    onClick={() => handleCheckIn(selfieImage)}
+                    disabled={submitting || compressingSelfie}
+                    className="btn btn--primary"
+                    style={{ flex: 1, gap: '6px', fontSize: '13px' }}
+                  >
+                    {submitting || compressingSelfie ? (
+                      <><span className="spinner" /> {compressingSelfie ? 'Đang xử lý ảnh...' : 'Đang gửi...'}</>
+                    ) : (
+                      <>✓ Xác nhận gửi</>
+                    )}
+                  </button>
+                </>
+              ) : (
+                <button
+                  ref={selfiePrimaryBtnRef}
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={submitting || compressingSelfie}
+                  className="btn btn--primary"
+                  style={{ flex: 2, gap: '6px', fontSize: '13px' }}
+                >
+                  {compressingSelfie ? (
+                    <><span className="spinner" /> Đang xử lý ảnh...</>
+                  ) : (
+                    <>📷 Chụp ảnh selfie</>
+                  )}
+                </button>
+              )}
             </div>
           </div>
         </div>

@@ -891,7 +891,7 @@ export default function StaffPage() {
                     </div>
                   </div>
                 </div>
-                <button onClick={() => setShowOverrideModal(false)} className="btn btn--ghost" style={{ padding: '6px 10px', borderRadius: '8px' }}>
+                <button onClick={() => setShowOverrideModal(false)} className="btn btn--ghost" style={{ padding: '6px 10px', borderRadius: '8px' }} aria-label="Đóng">
                   <X size={20} />
                 </button>
               </div>

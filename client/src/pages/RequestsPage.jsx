@@ -12,6 +12,8 @@ import useAuthStore from '../stores/authStore';
 import useSettingsStore from '../stores/settingsStore';
 import HeaderActions from '../components/HeaderActions';
 import FlaggedVerificationTab from '../components/requests/FlaggedVerificationTab';
+import { compressImageFile } from '../utils/compressImage';
+import { clearPendingCountCache } from '../services/pendingCountCache';
 
 function ConfirmDialog({ title, message, confirmLabel = 'Xác nhận', danger = true, onConfirm, onCancel }) {
   return (
@@ -832,18 +834,22 @@ export default function RequestsPage() {
   }, [showForm]);
 
   // Image picker helper
-  const handleImagePick = (e) => {
+  const handleImagePick = async (e) => {
     const file = e.target.files?.[0];
     if (!file) return;
     if (file.size > 8 * 1024 * 1024) {
       toast.error('Kích thước ảnh tối đa là 8MB');
+      e.target.value = '';
       return;
     }
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      setAttachmentUrl(ev.target.result);
-    };
-    reader.readAsDataURL(file);
+    try {
+      // Nén xuống ≤1MB như selfie chấm công (FE-10) thay vì gửi nguyên base64 gốc.
+      setAttachmentUrl(await compressImageFile(file));
+    } catch (err) {
+      toast.error(err?.message || 'Không tải được ảnh đính kèm');
+    } finally {
+      e.target.value = '';
+    }
   };
 
   // Create Request Handler
@@ -932,6 +938,7 @@ export default function RequestsPage() {
     try {
       const res = await api.put(`/requests/${id}/approve`);
       toast.success(res.data?.message || 'Đã duyệt đơn thành công! ✅');
+      clearPendingCountCache();
       loadData();
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Lỗi duyệt đơn');
@@ -950,6 +957,7 @@ export default function RequestsPage() {
       toast.success(res.data?.message || 'Đã từ chối đơn! ❌');
       setRejectTarget(null);
       setRejectNote('');
+      clearPendingCountCache();
       loadData();
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Lỗi từ chối đơn');
@@ -969,6 +977,7 @@ export default function RequestsPage() {
         try {
           const res = await api.put(`/requests/${reqItem._id}/revert`);
           toast.success(res.data?.message || 'Đã hoàn tác đơn về trạng thái Chờ duyệt! 🔄');
+          clearPendingCountCache();
           loadData();
         } catch (err) {
           toast.error(err?.response?.data?.error || 'Lỗi hoàn tác đơn');
@@ -988,6 +997,7 @@ export default function RequestsPage() {
         try {
           const res = await api.delete(`/requests/${reqItem._id}`);
           toast.success(res.data?.message || 'Đã xóa đơn thành công! 🗑️');
+          clearPendingCountCache();
           loadData();
         } catch (err) {
           toast.error(err?.response?.data?.error || 'Lỗi xóa đơn');
@@ -1005,6 +1015,7 @@ export default function RequestsPage() {
         reviewer_note: 'Admin duyệt số giờ OT đề xuất',
       });
       toast.success(`Đã duyệt ${item.ot_hours_proposed}h OT cho ${item.user_name}! ✅`);
+      clearPendingCountCache();
       fetchPendingOt();
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Lỗi phê duyệt OT.');
@@ -1054,6 +1065,7 @@ export default function RequestsPage() {
         toast.success(`Đã từ chối OT ca xuyên ngày của ${item.user_name}! ❌`);
       }
       setOtReviewModal(null);
+      clearPendingCountCache();
       fetchPendingOt();
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Lỗi xử lý OT.');
@@ -1071,6 +1083,7 @@ export default function RequestsPage() {
         reviewer_note: reviewerNote || (action === 'approve' ? 'Đã phê duyệt ca chấm công hợp lệ' : 'Đã từ chối ca')
       });
       toast.success(res.data?.message || (action === 'approve' ? 'Đã duyệt ca & tin cậy thiết bị! ✅' : 'Đã xử lý ca!'));
+      clearPendingCountCache();
       fetchFlagged();
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Lỗi xử lý ca chấm công');
@@ -1092,6 +1105,7 @@ export default function RequestsPage() {
       setRejectFlaggedTarget(null);
       setRejectFlaggedReason('');
       setAllowRecheckin(false);
+      clearPendingCountCache();
       fetchFlagged();
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Lỗi xử lý từ chối ca');
@@ -1707,7 +1721,7 @@ export default function RequestsPage() {
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Theo Quy chế tiền lương ET-HR-2027</div>
                 </div>
               </div>
-              <button onClick={() => setShowGuidelineModal(false)} className="btn btn--ghost" style={{ padding: '6px 10px', borderRadius: '8px' }}>
+              <button onClick={() => setShowGuidelineModal(false)} className="btn btn--ghost" style={{ padding: '6px 10px', borderRadius: '8px' }} aria-label="Đóng">
                 <X size={20} />
               </button>
             </div>
@@ -1801,7 +1815,7 @@ export default function RequestsPage() {
                   <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>Gửi đơn xin nghỉ phép, giải trình đi muộn, làm ngoài giờ (OT)...</div>
                 </div>
               </div>
-              <button onClick={() => setShowForm(false)} className="btn btn--ghost" style={{ padding: '6px 10px', borderRadius: '8px' }}>
+              <button onClick={() => setShowForm(false)} className="btn btn--ghost" style={{ padding: '6px 10px', borderRadius: '8px' }} aria-label="Đóng">
                 <X size={20} />
               </button>
             </div>
@@ -2340,7 +2354,7 @@ export default function RequestsPage() {
                 <AlertTriangle size={20} color="var(--red)" />
                 <h3 style={{ fontSize: '16px', fontWeight: 800, color: 'var(--red)', margin: 0 }}>Từ chối ca chấm công</h3>
               </div>
-              <button onClick={() => setRejectFlaggedTarget(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }}><X size={18} /></button>
+              <button onClick={() => setRejectFlaggedTarget(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }} aria-label="Đóng"><X size={18} /></button>
             </div>
 
             <div style={{ fontSize: '13px', color: 'var(--text-secondary)', marginBottom: '12px', lineHeight: 1.5 }}>
@@ -2415,7 +2429,7 @@ export default function RequestsPage() {
             <div className="modal-sheet__handle" />
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', borderBottom: '1px solid var(--border-muted)', paddingBottom: '12px' }}>
               <h3 style={{ fontSize: '18px', fontWeight: 800, color: 'var(--text)', margin: 0 }}>Cấu Hình Bảng Quy Định Đơn Từ</h3>
-              <button onClick={() => setShowEditGuidelinesModal(false)} className="btn btn--ghost" style={{ padding: '6px 10px' }}><X size={20} /></button>
+              <button onClick={() => setShowEditGuidelinesModal(false)} className="btn btn--ghost" style={{ padding: '6px 10px' }} aria-label="Đóng"><X size={20} /></button>
             </div>
 
             <div className="form-group" style={{ marginBottom: '14px' }}>
@@ -2515,7 +2529,7 @@ export default function RequestsPage() {
               <div style={{ fontSize: '15px', fontWeight: 800, color: 'var(--text)' }}>
                 {otReviewModal.mode === 'adjust' ? '✏️ Điều chỉnh & Duyệt số giờ OT' : '❌ Từ chối tính OT ca xuyên ngày'}
               </div>
-              <button className="btn btn--ghost" onClick={() => setOtReviewModal(null)} style={{ padding: '4px' }}>
+              <button className="btn btn--ghost" onClick={() => setOtReviewModal(null)} style={{ padding: '4px' }} aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>

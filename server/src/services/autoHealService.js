@@ -7,6 +7,7 @@ const TimesheetLock = require('../models/TimesheetLock');
 const SystemSetting = require('../models/SystemSetting');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
+const AttendanceAuditLog = require('../models/AttendanceAuditLog');
 const { getVnDateString, calculateAttendanceMetrics } = require('../utils/attendanceCalculations');
 
 const normalizeWorkEndTime = (value) => (
@@ -20,7 +21,7 @@ const normalizeWorkEndTime = (value) => (
 // cấu hình, giữ nguyên work_units mà Admin đã chấp nhận và không phát sinh OT.
 const closePastShiftApprovedByAdmin = async (
   attendance,
-  { reviewerRole = null, save = true } = {}
+  { reviewerRole = null, save = true, session = null, modifiedBy = null, modifiedByName = null } = {}
 ) => {
   if (
     !attendance ||
@@ -74,6 +75,7 @@ const closePastShiftApprovedByAdmin = async (
     otStartTime: workEndTime,
   });
 
+  const snapshotBefore = attendance.toObject ? attendance.toObject() : { ...attendance };
   attendance.check_out_time = checkOutTime;
   attendance.check_out_note = `Tự động chốt ca lúc ${workEndTime} do Admin đã duyệt ngày công`;
   attendance.total_hours = metrics.totalHours;
@@ -85,7 +87,40 @@ const closePastShiftApprovedByAdmin = async (
   attendance.ot_hours_proposed = 0;
   attendance.ot_status = 'none';
 
-  if (save) await attendance.save();
+  if (save) await attendance.save(session ? { session } : undefined);
+
+  // BE2-1: audit khép ca cùng transaction khi caller truyền session (strict);
+  // không session nhưng có modifiedBy -> ghi best-effort như hành vi cũ.
+  if (save && modifiedBy) {
+    let ownerQuery = User.findById(attendance.user_id);
+    if (ownerQuery && typeof ownerQuery.select === 'function') ownerQuery = ownerQuery.select('full_name');
+    if (session && ownerQuery && typeof ownerQuery.session === 'function') ownerQuery = ownerQuery.session(session);
+    if (ownerQuery && typeof ownerQuery.lean === 'function') ownerQuery = ownerQuery.lean();
+    const owner = await ownerQuery;
+    const auditPayload = {
+      attendance_id: attendance._id,
+      user_id: attendance.user_id,
+      user_name: owner ? owner.full_name : 'Nhân viên',
+      date: attendance.date,
+      old_symbol: snapshotBefore ? (snapshotBefore.notes || '—') : '—',
+      new_symbol: `${String(attendance.total_hours || 0)}h (tự động khép)`,
+      reason: 'Tự động khép ca quá khứ do Admin đã duyệt ngày công',
+      modified_by: modifiedBy,
+      modified_by_name: modifiedByName || 'Admin',
+      modified_at: new Date(),
+      snapshot_before: snapshotBefore,
+      snapshot_after: attendance.toObject ? attendance.toObject() : attendance,
+    };
+    if (session) {
+      await AttendanceAuditLog.create([auditPayload], { session });
+    } else {
+      try {
+        await AttendanceAuditLog.create(auditPayload);
+      } catch (auditErr) {
+        console.warn('Lỗi ghi audit log khi tự động khép ca:', auditErr);
+      }
+    }
+  }
   return true;
 };
 
@@ -98,7 +133,7 @@ const closePastShiftApprovedByAdmin = async (
 // theo giờ thật thay vì ép về mốc 18:30.
 const AUTO_HEAL_NOTE = 'RT17-AUTO-HEAL: Tự động khép tạm do quên checkout — chờ giải trình & Admin hậu kiểm';
 
-const healUnclosedShiftForCheckin = async (shift, now) => {
+const healUnclosedShiftForCheckin = async (shift, now, { session = null } = {}) => {
   const shiftDateStr = String(shift?.date || '');
   const [shiftYear, shiftMonth] = shiftDateStr.split('-').map(Number);
   if (!shift || shift.check_out_time || !shift.check_in_time || !shiftYear || !shiftMonth) return 'closed';
@@ -163,7 +198,7 @@ const healUnclosedShiftForCheckin = async (shift, now) => {
   if (monthLocked) {
     if (!existingHealRequest) {
       try {
-        await Request.create({
+        await Request.create([{
           user_id: shift.user_id,
           type: 'forgot_checkout',
           start_date: shiftDateStr,
@@ -173,7 +208,7 @@ const healUnclosedShiftForCheckin = async (shift, now) => {
           reason: 'Hệ thống tự ghi nhận: ca hôm trước chưa khép nhưng tháng công đã chốt. Vui lòng Admin mở khóa và xử lý giờ bằng Override — nhân viên được chấm công bình thường.',
           status: 'pending',
           source_attendance_id: shift._id,
-        });
+        }], session ? { session } : undefined);
         await notifyAdminsAutoHeal(`Ca ${shiftDateStr} chưa khép, tháng công đã chốt. Nhân viên được cho qua check-in mới (sổ công không bị sửa).`);
       } catch (err) {
         if (err?.code !== 11000) throw err; // unique index: chìa khóa đã có → cho qua
@@ -210,12 +245,12 @@ const healUnclosedShiftForCheckin = async (shift, now) => {
         flag_reason: 'AUTO_HEAL_FORGOT_CHECKOUT',
       },
     },
-    { new: true }
+    { new: true, ...(session ? { session } : {}) }
   );
   if (!closedShift) return 'closed';
 
   try {
-    await Request.create({
+    await Request.create([{
       user_id: shift.user_id,
       type: 'forgot_checkout',
       start_date: shiftDateStr,
@@ -225,7 +260,7 @@ const healUnclosedShiftForCheckin = async (shift, now) => {
       reason: `Hệ thống tự sinh: nhân viên quên checkout ca ${shiftDateStr}. Giờ tạm khép ${proposedHHMM} (0 OT) để không cản trở đi làm — đề nghị giải trình giờ thực tế để Admin hậu kiểm.`,
       status: 'pending',
       source_attendance_id: shift._id,
-    });
+    }], session ? { session } : undefined);
     await notifyAdminsAutoHeal(`Ca ${shiftDateStr} vừa được auto-heal khép tạm lúc ${proposedHHMM} (0 OT). Đơn giải trình đang chờ — duyệt là chốt giờ thật, hoặc Override.`);
   } catch (err) {
     if (err?.code !== 11000) throw err;

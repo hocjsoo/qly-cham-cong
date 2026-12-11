@@ -277,10 +277,89 @@ const restoreRequestSnapshot = async (request, session = null) => {
   }
 };
 
+/**
+ * Chạy fn(session) trong transaction kèm Write-Intent Guard cho từng userId thực tế.
+ * - Pre-init lock rows ngoài tx (idempotent), rồi guard $inc guard_version trong tx.
+ * - Fail-closed: topology cần tx mà không lập được session -> ném lỗi 500, không chạy fn.
+ * - Test env không cần tx: guard với session=null rồi chạy fn(null).
+ * Trả về kết quả của fn. fn nhận session thật (hoặc null ở test env) để gắn vào mọi ghi.
+ */
+const withTimesheetTransaction = async ({ dates = [], userIds = [], fn }) => {
+  const uniqueUserIds = [...new Set((userIds || []).filter(Boolean).map(String))];
+  const guardDates = (dates && dates.length > 0) ? dates : [];
+
+  await preInitTimesheetLocks(guardDates, null);
+  for (const uid of uniqueUserIds) {
+    await preInitTimesheetLocks(guardDates, uid);
+  }
+
+  const guardAll = async (session) => {
+    if (uniqueUserIds.length === 0) {
+      await guardTimesheetLocksInTx(guardDates, null, session);
+      return;
+    }
+    for (const uid of uniqueUserIds) {
+      await guardTimesheetLocksInTx(guardDates, uid, session);
+    }
+  };
+
+  const topology = getTopologyStatus();
+  if (!topology.requiresTransaction) {
+    await guardAll(null);
+    return fn(null);
+  }
+
+  if (topology.readyState !== 1 || typeof mongoose.startSession !== 'function') {
+    const err = new Error('Lỗi kết nối cơ sở dữ liệu: Không thể thiết lập phiên giao dịch an toàn. Yêu cầu bị hủy theo chính sách Fail-Closed.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const session = await mongoose.startSession();
+  if (!session) {
+    const err = new Error('Lỗi thiết lập giao dịch: Phiên giao dịch MongoDB khởi tạo không thành công (null session). Yêu cầu bị hủy theo chính sách Fail-Closed.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  const useCallbackTx = typeof session.withTransaction === 'function';
+  const hasManualTx = typeof session.startTransaction === 'function' && typeof session.commitTransaction === 'function';
+  if (!useCallbackTx && !hasManualTx) {
+    try { await session.endSession(); } catch (_) {}
+    const err = new Error('Lỗi thiết lập giao dịch: Phiên giao dịch thiếu phương thức transaction hợp lệ. Yêu cầu bị hủy theo chính sách Fail-Closed.');
+    err.statusCode = 500;
+    throw err;
+  }
+
+  let result;
+  try {
+    const execute = async () => {
+      await guardAll(session);
+      result = await fn(session);
+    };
+    if (useCallbackTx) {
+      await session.withTransaction(execute);
+    } else {
+      await session.startTransaction();
+      try {
+        await execute();
+        await session.commitTransaction();
+      } catch (txErr) {
+        try { await session.abortTransaction(); } catch (_) {}
+        throw txErr;
+      }
+    }
+    return result;
+  } finally {
+    try { await session.endSession(); } catch (_) {}
+  }
+};
+
 module.exports = {
   getTopologyStatus,
   getDatesInRange,
   preInitTimesheetLocks,
   guardTimesheetLocksInTx,
+  withTimesheetTransaction,
   restoreRequestSnapshot,
 };

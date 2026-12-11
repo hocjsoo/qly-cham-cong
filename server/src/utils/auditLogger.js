@@ -16,6 +16,9 @@ const getClientIP = (req) => {
  * @param {Object} [params.old_values] - Giá trị cũ trước khi thay đổi
  * @param {Object} [params.new_values] - Giá trị mới sau khi thay đổi
  * @param {Object} [params.req] - Express request object (để lấy IP)
+ * @param {Object} [params.session] - Mongo session: ghi audit cùng transaction với mutation
+ * @param {boolean} [params.strict] - true: lỗi ghi audit ném ra ngoài (caller tiền công dùng
+ *   để rollback transaction) thay vì nuốt im lặng như hành vi mặc định cũ
  */
 const logAction = async ({
   performed_by,
@@ -26,22 +29,29 @@ const logAction = async ({
   old_values = null,
   new_values = null,
   req = null,
+  session = null,
+  strict = false,
 }) => {
+  const doc = {
+    performed_by,
+    action,
+    target_model,
+    target_id: target_id ? String(target_id) : null,
+    description,
+    old_values,
+    new_values,
+    ip_address: req ? getClientIP(req) : null,
+  };
+  if (strict) {
+    await AuditLog.create([doc], session ? { session } : undefined);
+    return;
+  }
   try {
-    await AuditLog.create({
-      performed_by,
-      action,
-      target_model,
-      target_id: target_id ? String(target_id) : null,
-      description,
-      old_values,
-      new_values,
-      ip_address: req ? getClientIP(req) : null,
-    });
+    await AuditLog.create([doc], session ? { session } : undefined);
   } catch (err) {
     // Lỗi audit log không được block request chính
     console.error('[AuditLog] Error:', err.message);
   }
 };
 
-module.exports = { logAction };
+module.exports = { logAction, getClientIP };

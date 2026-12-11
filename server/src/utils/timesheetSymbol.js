@@ -69,6 +69,24 @@ const resolveLegacyNotesSymbol = (attendance, notes) => {
   return null;
 };
 
+// Resolver ký hiệu DUY NHẤT cho mọi bề mặt hiển thị (Bảng công, Excel, chốt T1-T5):
+// structured -> legacy notes -> dấu ngoặc [0,75X]/[0,5X] -> [X]/ngưỡng total_hours.
+const resolveTimesheetSymbol = (attendance, isHoliday = false) => {
+  if (!attendance) return isHoliday ? 'L' : '';
+  const structured = resolveStructuredTimesheetSymbol(attendance, isHoliday);
+  if (structured !== null) return structured;
+  const legacy = resolveLegacyNotesSymbol(attendance, attendance.notes);
+  if (legacy) return legacy;
+  const notes = String(attendance.notes || '').toUpperCase();
+  const totalHours = Number(attendance.total_hours) || 0;
+  if (notes.includes('[0,75X]') || notes.includes('[0.75X]')) return '0,75x';
+  if (notes.includes('[0,5X]') || notes.includes('[0.5X]')) return '0,5x';
+  if (notes.includes('[X]') || totalHours >= 7.5) return 'x';
+  if (totalHours >= 5.5) return '0,75x';
+  if (totalHours > 0) return '0,5x';
+  return '';
+};
+
 // Nhãn tiếng Việt của ký hiệu (dùng cho chú giải & export)
 const TIMESHEET_SYMBOL_LABELS = {
   x: 'Làm việc đủ công',
@@ -105,6 +123,7 @@ module.exports = {
   formatWorkUnitSymbol,
   resolveStructuredTimesheetSymbol,
   resolveLegacyNotesSymbol,
+  resolveTimesheetSymbol,
   TIMESHEET_SYMBOL_LABELS,
   SYMBOL_DAY_KIND,
 };

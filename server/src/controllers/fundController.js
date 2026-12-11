@@ -4,6 +4,7 @@
 const AdvanceFund = require('../models/AdvanceFund');
 const Expense = require('../models/Expense');
 const User = require('../models/User');
+const { escapeRegex, asString } = require('../utils/inputGuards');
 
 const formatVND = (num) => {
   return new Intl.NumberFormat('vi-VN', { style: 'currency', currency: 'VND' }).format(num || 0);
@@ -13,14 +14,20 @@ const formatVND = (num) => {
 const getFunds = async (req, res) => {
   try {
     const { year, month } = req.query;
+    // SE-9b: year/month phải là string và được escape trước khi vào $regex; object/pattern ({$gt:''}, '.*') -> 400/không match-all
+    for (const [fieldName, fieldValue] of [['year', year], ['month', month]]) {
+      if (fieldValue !== undefined && asString(fieldValue) === null) {
+        return res.status(400).json({ error: `Tham số ${fieldName} không hợp lệ.` });
+      }
+    }
     const filter = {};
 
     if (month && month !== 'all') {
       const targetYear = year || new Date().getFullYear();
       const monthStr = String(month).padStart(2, '0');
-      filter.date = { $regex: `^${targetYear}-${monthStr}` };
+      filter.date = { $regex: `^${escapeRegex(String(targetYear))}-${escapeRegex(monthStr)}` };
     } else if (year && year !== 'all') {
-      filter.date = { $regex: `^${year}-` };
+      filter.date = { $regex: `^${escapeRegex(String(year))}-` };
     }
 
     const [funds, allFundDeposits, paidFundExpenses] = await Promise.all([

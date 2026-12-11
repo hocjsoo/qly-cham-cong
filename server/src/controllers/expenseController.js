@@ -5,6 +5,7 @@ const Expense = require('../models/Expense');
 const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { logAction } = require('../utils/auditLogger');
+const { escapeRegex, asString } = require('../utils/inputGuards');
 const {
   isLeaderRole,
   getDepartmentIds,
@@ -21,6 +22,12 @@ const formatVND = (num) => {
 const getExpenses = async (req, res) => {
   try {
     const { user_id, approval_status, payment_status, has_vat, month, year, search } = req.query;
+    // BE2-2: field vào filter phải là string; object ({$gt:''}) -> 400 thay vì match-all/500
+    for (const [fieldName, fieldValue] of [['user_id', user_id], ['approval_status', approval_status], ['payment_status', payment_status], ['search', search]]) {
+      if (fieldValue !== undefined && asString(fieldValue) === null) {
+        return res.status(400).json({ error: `Tham số ${fieldName} không hợp lệ.` });
+      }
+    }
     const requestedFilter = {};
 
     if (user_id && user_id !== 'all') {
@@ -42,13 +49,13 @@ const getExpenses = async (req, res) => {
     if (month && month !== 'all') {
       const targetYear = year || new Date().getFullYear();
       const monthStr = String(month).padStart(2, '0');
-      requestedFilter.date = { $regex: `^${targetYear}-${monthStr}` };
+      requestedFilter.date = { $regex: `^${escapeRegex(targetYear)}-${escapeRegex(monthStr)}` };
     } else if (year && year !== 'all') {
-      requestedFilter.date = { $regex: `^${year}-` };
+      requestedFilter.date = { $regex: `^${escapeRegex(year)}-` };
     }
 
     if (search && search.trim()) {
-      requestedFilter.description = { $regex: search.trim(), $options: 'i' };
+      requestedFilter.description = { $regex: escapeRegex(search.trim()), $options: 'i' };
     }
 
     const filter = requestedFilter;
@@ -149,9 +156,9 @@ const getExpenses = async (req, res) => {
       if (month && month !== 'all') {
         const targetYear = year || new Date().getFullYear();
         const monthStr = String(month).padStart(2, '0');
-        summaryDateFilter.date = { $regex: `^${targetYear}-${monthStr}` };
+        summaryDateFilter.date = { $regex: `^${escapeRegex(targetYear)}-${escapeRegex(monthStr)}` };
       } else if (year && year !== 'all') {
-        summaryDateFilter.date = { $regex: `^${year}-` };
+        summaryDateFilter.date = { $regex: `^${escapeRegex(year)}-` };
       }
 
       if (user_id && user_id !== 'all') {
@@ -214,6 +221,15 @@ const createExpense = async (req, res) => {
   try {
     const { date, description, amount, has_vat_invoice, receipt_url, notes, advanced_by, paid_to_staff } = req.body;
 
+    // BE2-2: field dạng chuỗi phải là string thật; object -> 400 thay vì 500 khi .trim()
+    if ((date !== undefined && typeof date !== 'string')
+      || (description !== undefined && typeof description !== 'string')
+      || (notes != null && typeof notes !== 'string')
+      || (receipt_url != null && typeof receipt_url !== 'string')
+      || (advanced_by != null && typeof advanced_by !== 'string')) {
+      return res.status(400).json({ error: 'Dữ liệu gửi lên không hợp lệ.' });
+    }
+
     if (!date || !description || amount === undefined || amount === null) {
       return res.status(400).json({ error: 'Vui lòng nhập đầy đủ ngày giao dịch, mô tả và số tiền.' });
     }
@@ -222,6 +238,9 @@ const createExpense = async (req, res) => {
     if (isNaN(numAmount) || numAmount <= 0) {
       return res.status(400).json({ error: 'Số tiền chi phải là số dương lớn hơn 0.' });
     }
+
+    // SE-8: employee tự tạo không được tự đặt người ứng/đã trả người chi; chỉ admin/leader tạo thay mới được đặt
+    const canSetOnBehalf = req.user.role === 'admin' || isLeaderRole(req.user);
 
     const expense = await Expense.create({
       user_id: req.user._id,
@@ -233,9 +252,9 @@ const createExpense = async (req, res) => {
       notes: notes ? notes.trim() : null,
       approval_status: 'pending',
       payment_status: 'unpaid',
-      advanced_by: advanced_by || null,
-      paid_to_staff: Boolean(paid_to_staff),
-      paid_to_staff_at: paid_to_staff ? new Date() : null,
+      advanced_by: canSetOnBehalf ? (advanced_by || null) : null,
+      paid_to_staff: canSetOnBehalf ? Boolean(paid_to_staff) : false,
+      paid_to_staff_at: canSetOnBehalf && paid_to_staff ? new Date() : null,
     });
 
     // Thông báo cho Admin và Leader trực tiếp quản lý người gửi.
@@ -296,6 +315,15 @@ const updateExpense = async (req, res) => {
     const { id } = req.params;
     const { date, description, amount, has_vat_invoice, receipt_url, notes, advanced_by, paid_to_staff } = req.body;
 
+    // BE2-2: field dạng chuỗi phải là string thật; object -> 400 thay vì 500 khi .trim()
+    if ((date !== undefined && typeof date !== 'string')
+      || (description !== undefined && typeof description !== 'string')
+      || (notes != null && typeof notes !== 'string')
+      || (receipt_url != null && typeof receipt_url !== 'string')
+      || (advanced_by != null && typeof advanced_by !== 'string')) {
+      return res.status(400).json({ error: 'Dữ liệu gửi lên không hợp lệ.' });
+    }
+
     const expense = await Expense.findById(id);
     if (!expense) return res.status(404).json({ error: 'Không tìm thấy khoản chi tiêu.' });
 
@@ -325,8 +353,10 @@ const updateExpense = async (req, res) => {
     if (has_vat_invoice !== undefined) expense.has_vat_invoice = Boolean(has_vat_invoice);
     if (receipt_url !== undefined) expense.receipt_url = receipt_url;
     if (notes !== undefined) expense.notes = notes ? notes.trim() : null;
-    if (advanced_by !== undefined) expense.advanced_by = advanced_by || null;
-    if (paid_to_staff !== undefined) {
+    // SE-8: cùng strip như createExpense — employee sửa khoản của mình không được tự đặt người ứng/trạng thái đã trả
+    const canSetOnBehalf = isAdmin || isLeader;
+    if (advanced_by !== undefined && canSetOnBehalf) expense.advanced_by = advanced_by || null;
+    if (paid_to_staff !== undefined && canSetOnBehalf) {
       expense.paid_to_staff = Boolean(paid_to_staff);
       expense.paid_to_staff_at = Boolean(paid_to_staff) ? (expense.paid_to_staff_at || new Date()) : null;
     }
@@ -378,6 +408,10 @@ const approveExpense = async (req, res) => {
 
     if (!['approved', 'rejected'].includes(status)) {
       return res.status(400).json({ error: 'Trạng thái duyệt không hợp lệ.' });
+    }
+    // BE2-2/F4: rejection_reason phải là string (hoặc vắng/null); object -> 400 thay vì crash .trim()
+    if (rejection_reason != null && typeof rejection_reason !== 'string') {
+      return res.status(400).json({ error: 'Lý do từ chối không hợp lệ.' });
     }
 
     const expense = await Expense.findById(id).populate('user_id', 'full_name');
@@ -442,6 +476,10 @@ const markAsPaid = async (req, res) => {
     const { payment_status = 'paid', payment_note, paid_from_fund } = req.body; // 'paid' | 'unpaid'
     if (!['paid', 'unpaid'].includes(payment_status)) {
       return res.status(400).json({ error: 'Trạng thái hoàn ứng không hợp lệ.' });
+    }
+    // SE-9b cùng lớp F4: payment_note object -> 400 thay vì crash .trim() khi đánh dấu đã trả
+    if (payment_note != null && typeof payment_note !== 'string') {
+      return res.status(400).json({ error: 'Ghi chú thanh toán không hợp lệ.' });
     }
 
     const expense = await Expense.findById(id).populate('user_id', 'full_name');
@@ -540,7 +578,12 @@ const toggleStaffPaid = async (req, res) => {
     const isOwner = String(expense.user_id?._id || expense.user_id) === String(req.user._id);
     const isAdvancer = expense.advanced_by && String(expense.advanced_by) === String(req.user._id);
 
-    if (!isAdmin && !isLeader && !isOwner && !isAdvancer) {
+    // SE-8: leader chỉ được cập nhật khoản của nhân sự thuộc phạm vi quản lý (như toggleVat); owner/advancer giữ nguyên
+    let canManage = false;
+    if (!isAdmin && !isOwner && !isAdvancer && isLeader) {
+      canManage = await canManageUserId(req.user, expense.user_id?._id || expense.user_id);
+    }
+    if (!isAdmin && !isOwner && !isAdvancer && !canManage) {
       return res.status(403).json({ error: 'Bạn không có quyền cập nhật trạng thái chi trả cho người chi.' });
     }
 
@@ -573,7 +616,12 @@ const updateAdvancedBy = async (req, res) => {
     const isLeader = isLeaderRole(req.user);
     const isOwner = String(expense.user_id) === String(req.user._id);
 
-    if (!isAdmin && !isLeader && !isOwner) {
+    // SE-8: leader ngoài phạm vi quản lý không được chuyển người ứng khoản của nhân sự phòng khác
+    let canManage = false;
+    if (!isAdmin && !isOwner && isLeader) {
+      canManage = await canManageUserId(req.user, expense.user_id);
+    }
+    if (!isAdmin && !isOwner && !canManage) {
       return res.status(403).json({ error: 'Bạn không có quyền chuyển người ứng cho khoản chi này.' });
     }
 

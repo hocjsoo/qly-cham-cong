@@ -49,8 +49,8 @@ const seedInitialData = async () => {
         company_logo_url: '/logo.png',
         work_start_time: '09:00',
         work_end_time: '18:30',
-        lunch_break_start: '12:00',
-        lunch_break_end: '13:00',
+        lunch_break_start: '12:30',
+        lunch_break_end: '14:00',
         ot_start_time: '18:30',
         ot_mode: 'manual',         // OT do giam doc xet cuoi thang
         minor_late_mins: 30,

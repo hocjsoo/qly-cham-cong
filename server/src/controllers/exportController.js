@@ -5,52 +5,18 @@ const User = require('../models/User');
 const Department = require('../models/Department');
 const Expense = require('../models/Expense');
 const AdvanceFund = require('../models/AdvanceFund');
+const { escapeRegex, asString } = require('../utils/inputGuards');
 const {
   isLeaderRole,
   buildLeaderUserScope,
   combineUserFilters,
 } = require('../utils/roleScope');
+const { resolveTimesheetSymbol } = require('../utils/timesheetSymbol');
 
+// Ký hiệu dùng resolver duy nhất (timesheetSymbol); Excel không biết ngày lễ
+// nên isHoliday=false — bản ghi trống vẫn trả '' như trước.
 function getTimesheetSymbol(rec) {
-  if (!rec) return '';
-  const workUnits = Number(rec.work_units);
-  const notes = (rec.notes || '').toUpperCase();
-  if (workUnits === 1.5) return '1,5x';
-  if (workUnits === 1.75) return '1,75x';
-  if (workUnits === 2) return '2x';
-  if (workUnits === 3) return '3x';
-  if (rec.status === 'holiday') return 'L';
-  if (rec.status === 'leave') {
-    if (notes.includes('KHÔNG LƯƠNG') || notes.includes('(KL)') || notes.includes('[KL]')) return 'KL';
-    if (notes.includes('NGHỈ ỐM') || notes.includes('(O)') || notes.includes('[O]')) return 'O';
-    if (notes.includes('(VR)') || notes.includes('[VR]')) return 'VR';
-    if (notes.includes('(TS)') || notes.includes('[TS]')) return 'TS';
-    if (notes.includes('(NB)') || notes.includes('[NB]')) return 'NB';
-    return 'P';
-  }
-  if (rec.check_in_type === 'client') return 'CT2';
-  if (rec.check_in_type === 'site') return 'CT1';
-  if (rec.check_in_type === 'wfh') return 'WFH';
-  if (notes.includes('CT2') || notes.includes('NƯỚC NGOÀI') || notes.includes('[CT2]')) return 'CT2';
-  if (notes.includes('CT1') || notes.includes('TRONG NƯỚC') || notes.includes('[CT1]')) return 'CT1';
-  if (notes.includes('(VR)') || notes.includes('[VR]')) return 'VR';
-  if (notes.includes('(TS)') || notes.includes('[TS]')) return 'TS';
-  if (notes.includes('(NB)') || notes.includes('[NB]')) return 'NB';
-  if (notes.includes('NGHỈ PHÉP') || notes.includes('(P)') || notes.includes('[P]')) return 'P';
-  if (notes.includes('NGHỈ ỐM') || notes.includes('(O)') || notes.includes('[O]')) return 'O';
-  if (notes.includes('KHÔNG LƯƠNG') || notes.includes('(KL)') || notes.includes('[KL]')) return 'KL';
-  if (notes.includes('(K)') || notes.includes('KHÁC') || notes.includes('[K]')) return 'K';
-  if (notes.includes('NGHỈ LỄ') || notes.includes('(L)') || notes.includes('[L]')) return 'L';
-  // Công trừ theo phút thiếu (yêu cầu khách 20/10/2026): ký hiệu động theo work_units (0.875 -> '0,875x')
-  if (notes.includes('[0,75X]') || notes.includes('[0.75X]') || notes.includes('0,75X') || notes.includes('0.75X')) return '0,75x';
-  if (rec.status === 'half_day' || notes.includes('[0,5X]') || notes.includes('[0.5X]') || notes.includes('0,5X') || notes.includes('0.5X')) return '0,5x';
-  if (notes.includes('[X]') || rec.work_units === 1.0) return 'x';
-  const wu = Number(rec.work_units);
-  if (Number.isFinite(wu) && wu > 0 && wu < 1) return `${wu.toFixed(4).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',')}x`;
-  if (rec.total_hours >= 7.5) return 'x';
-  if (rec.total_hours >= 5.5) return '0,75x';
-  if (rec.total_hours > 0) return '0,5x';
-  return '';
+  return resolveTimesheetSymbol(rec, false);
 }
 
 const getDepartmentName = user => {
@@ -497,10 +463,14 @@ const exportAttendanceExcel = async (req, res) => {
       .sort({ employee_code: 1, full_name: 1 });
 
     const userIds = users.map(user => user._id);
-    const attendances = await Attendance.find({
+    // SE-2: ca rejected/pending_review không thành ngày công trong file xuất
+    const rawAttendances = await Attendance.find({
       user_id: { $in: userIds },
-      date: { $regex: `^${monthStr}` },
+      date: { $regex: `^${escapeRegex(monthStr)}` },
+      verification_status: { $nin: ['rejected', 'pending_review'] },
     }).sort({ date: 1 });
+    const attendances = rawAttendances
+      .filter(att => !['rejected', 'pending_review'].includes(att.verification_status));
 
     const workbook = buildAttendanceWorkbook({
       users,
@@ -526,6 +496,12 @@ const exportAttendanceExcel = async (req, res) => {
 const exportExpensesExcel = async (req, res) => {
   try {
     const { user_id, approval_status, payment_status, has_vat, month, year, search } = req.query;
+    // BE2-2: field vào filter phải là string; object ({$gt:''}) -> 400 thay vì match-all/500
+    for (const [fieldName, fieldValue] of [['user_id', user_id], ['approval_status', approval_status], ['payment_status', payment_status], ['search', search]]) {
+      if (fieldValue !== undefined && asString(fieldValue) === null) {
+        return res.status(400).json({ error: `Tham số ${fieldName} không hợp lệ.` });
+      }
+    }
     const filter = {};
 
     if (user_id && user_id !== 'all') filter.user_id = user_id;
@@ -536,13 +512,13 @@ const exportExpensesExcel = async (req, res) => {
     if (month && month !== 'all') {
       const targetYear = year || new Date().getFullYear();
       const monthStr = String(month).padStart(2, '0');
-      filter.date = { $regex: `^${targetYear}-${monthStr}` };
+      filter.date = { $regex: `^${escapeRegex(targetYear)}-${escapeRegex(monthStr)}` };
     } else if (year && year !== 'all') {
-      filter.date = { $regex: `^${year}-` };
+      filter.date = { $regex: `^${escapeRegex(year)}-` };
     }
 
     if (search && search.trim()) {
-      filter.description = { $regex: search.trim(), $options: 'i' };
+      filter.description = { $regex: escapeRegex(search.trim()), $options: 'i' };
     }
 
     const [expenses, funds] = await Promise.all([

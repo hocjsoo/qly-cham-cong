@@ -59,7 +59,7 @@ function validateLeaveRequestPayload(payload) {
   return { valid: true };
 }
 
-function runFuzzingTests(assert) {
+async function runFuzzingTests(assert) {
   console.log('\n🛡️ [TEST SUITE: ADVERSARIAL FUZZING & INJECTION RESISTANCE]');
 
   // TC-FUZZ-01: GPS dạng chuỗi chữ "mười độ"
@@ -107,6 +107,207 @@ function runFuzzingTests(assert) {
   });
   assert(req2.valid === false && req2.error.includes('vượt quá giới hạn'),
     'TC-FUZZ-07: Chặn payload tràn bộ nhớ (Reason vượt quá 2000 ký tự)');
+
+  // ---------- BE2-2/SE-9: replay HTTP thật (mock model, không chạm DB) ----------
+  const request = require('supertest');
+  const jwt = require('jsonwebtoken');
+  const app = require('../../src/app');
+  const User = require('../../src/models/User');
+  const Expense = require('../../src/models/Expense');
+  const Project = require('../../src/models/Project');
+  const Attendance = require('../../src/models/Attendance');
+  const Correction = require('../../src/models/Correction');
+  const JWT_SECRET = process.env.JWT_SECRET || 'et_office_jwt_secret_key_2026_super_secure_test_123456';
+
+  const adminUser = { _id: 'be2-admin', role: 'admin', is_active: true, full_name: 'BE2 Admin' };
+  const empUser = { _id: 'be2-emp', role: 'employee', is_active: true, full_name: 'BE2 Emp' };
+  const adminToken = jwt.sign({ userId: 'be2-admin' }, JWT_SECRET, { expiresIn: '1h' });
+  const empToken = jwt.sign({ userId: 'be2-emp' }, JWT_SECRET, { expiresIn: '1h' });
+
+  const createChain = (data) => {
+    const chain = {
+      select: () => chain, populate: () => chain, sort: () => chain,
+      skip: () => chain, limit: () => chain, lean: () => chain, session: () => chain,
+      then: (resolve, reject) => Promise.resolve(typeof data === 'function' ? data() : data).then(resolve, reject),
+    };
+    return chain;
+  };
+
+  const orig = {
+    userFindById: User.findById,
+    expenseFind: Expense.find,
+    expenseCount: Expense.countDocuments,
+    projectFind: Project.find,
+    attFindOne: Attendance.findOne,
+    attFindById: Attendance.findById,
+    corrCreate: Correction.create,
+  };
+  let expenseFilter = null;
+  let projectFilter = null;
+  User.findById = (id) => createChain(String(id) === 'be2-emp' ? empUser : adminUser);
+  Expense.find = (filter) => { if (!expenseFilter) expenseFilter = filter; return createChain([]); };
+  Expense.countDocuments = async () => 0;
+  Project.find = (filter) => { projectFilter = filter; return createChain([]); };
+  Attendance.findOne = () => createChain(null);
+  Attendance.findById = () => createChain({
+    _id: 'att-be2', is_overnight: true, ot_status: 'pending_approval',
+    ot_hours_proposed: 2, date: '2026-12-03', user_id: 'be2-emp',
+  });
+  Correction.create = async (payload) => ({ _id: 'corr-be2', ...payload });
+
+  try {
+    const loginObjEmail = await request(app).post('/api/auth/login')
+      .send({ email: { $gt: '' }, password: 'x' });
+    assert(loginObjEmail.status === 400,
+      'TC-FUZZ-08: Login email object {$gt:""} -> 400 (không 500/match-all)');
+
+    const loginObjPass = await request(app).post('/api/auth/login')
+      .send({ email: 'a@b.c', password: { $gt: '' } });
+    assert(loginObjPass.status === 400,
+      'TC-FUZZ-09: Login password object -> 400');
+
+    const expSearchDotStar = await request(app).get('/api/expenses')
+      .query({ search: '.*' }).set('Authorization', `Bearer ${adminToken}`);
+    assert(expSearchDotStar.status === 200 && expenseFilter
+      && expenseFilter.description && expenseFilter.description.$regex === '\\.\\*',
+      'TC-FUZZ-10: Expense search .* chỉ khớp literal (regex đã escape)');
+
+    expenseFilter = null;
+    const expSearchBracket = await request(app).get('/api/expenses')
+      .query({ search: '[' }).set('Authorization', `Bearer ${adminToken}`);
+    assert(expSearchBracket.status === 200 && expenseFilter
+      && expenseFilter.description && expenseFilter.description.$regex === '\\[',
+      'TC-FUZZ-11: Expense search [ -> 200, regex escape không 500');
+
+    expenseFilter = null;
+    const expSearchQuant = await request(app).get('/api/expenses')
+      .query({ search: 'a{99999}' }).set('Authorization', `Bearer ${adminToken}`);
+    assert(expSearchQuant.status === 200 && expenseFilter
+      && expenseFilter.description && expenseFilter.description.$regex === 'a\\{99999\\}',
+      'TC-FUZZ-12: Expense search a{99999} -> 200 literal, không treo/500');
+
+    const expSearchObj = await request(app).get('/api/expenses?search[$gt]=x')
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert(expSearchObj.status === 400,
+      'TC-FUZZ-13: Expense search dạng object -> 400');
+
+    const projSearch = await request(app).get('/api/projects')
+      .query({ search: '.*' }).set('Authorization', `Bearer ${adminToken}`);
+    assert(projSearch.status === 200 && projectFilter && Array.isArray(projectFilter.$or)
+      && projectFilter.$or[0].name.$regex === '\\.\\*',
+      'TC-FUZZ-14: Project search .* chỉ khớp literal (regex đã escape)');
+
+    const projSearchObj = await request(app).get('/api/projects?search[$gt]=x')
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert(projSearchObj.status === 400,
+      'TC-FUZZ-15: Project search dạng object -> 400');
+
+    const historyObj = await request(app).get('/api/attendance/history?user_id[$gt]=x')
+      .set('Authorization', `Bearer ${adminToken}`);
+    assert(historyObj.status === 400,
+      'TC-FUZZ-16: History user_id dạng object -> 400 thay vì match-all');
+
+    const corrInverted = await request(app).post('/api/corrections')
+      .set('Authorization', `Bearer ${empToken}`)
+      .send({
+        date: '2026-12-03', field: 'check_out', reason: 'sai giờ ra',
+        proposed_check_in: '2026-12-03T18:00:00+07:00',
+        proposed_check_out: '2026-12-03T09:00:00+07:00',
+      });
+    assert(corrInverted.status === 400,
+      'TC-FUZZ-17: Correction giờ ra trước giờ vào -> 400');
+
+    const corrValid = await request(app).post('/api/corrections')
+      .set('Authorization', `Bearer ${empToken}`)
+      .send({
+        date: '2026-12-03', field: 'check_out', reason: 'sai giờ ra',
+        proposed_check_in: '2026-12-03T09:00:00+07:00',
+        proposed_check_out: '2026-12-03T18:00:00+07:00',
+      });
+    assert(corrValid.status === 201,
+      'TC-FUZZ-18: Correction giờ hợp lệ -> 201 (không chặn nhầm)');
+
+    const expCreateObj = await request(app).post('/api/expenses')
+      .set('Authorization', `Bearer ${empToken}`)
+      .send({ date: '2026-12-01', description: { $gt: '' }, amount: 100 });
+    assert(expCreateObj.status === 400,
+      'TC-FUZZ-19: Expense create description object -> 400 thay vì 500');
+
+    const expUpdateObj = await request(app).put('/api/expenses/exp-be2-1')
+      .set('Authorization', `Bearer ${empToken}`)
+      .send({ date: { $gt: '' } });
+    assert(expUpdateObj.status === 400,
+      'TC-FUZZ-20: Expense update date object -> 400 thay vì 500');
+
+    const corrRejectObj = await request(app).put('/api/corrections/corr-be2/reject')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reviewer_note: { $gt: '' } });
+    assert(corrRejectObj.status === 400,
+      'TC-FUZZ-21: Reject correction reviewer_note object -> 400 (không treo ngoài try)');
+
+    const projCreateObj = await request(app).post('/api/projects')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: { $gt: '' } });
+    assert(projCreateObj.status === 400,
+      'TC-FUZZ-22: Create project name object -> 400 (không treo ngoài try)');
+
+    const approveOtObj = await request(app).put('/api/attendance/att-be2/approve-ot')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ approved_hours: 5, adjustment_reason: { $gt: '' } });
+    assert(approveOtObj.status === 400,
+      'TC-FUZZ-23: Approve OT adjustment_reason object -> 400 thay vì crash .trim()');
+
+    const approveExpObj = await request(app).put('/api/expenses/exp-be2-1/approve')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ status: 'rejected', rejection_reason: { $gt: '' } });
+    assert(approveExpObj.status === 400,
+      'TC-FUZZ-24: Approve expense rejection_reason object -> 400 thay vì crash .trim()');
+
+    const changePwObj = await request(app).post('/api/auth/change-password')
+      .set('Authorization', `Bearer ${empToken}`)
+      .send({ currentPassword: 'secret-old', newPassword: { $gt: '' } });
+    assert(changePwObj.status === 400,
+      'TC-FUZZ-25: Change-password newPassword object -> 400 thay vì lọt qua length/bcrypt 500');
+
+    // --- Residual BE2-2 gộp task-5: guard typeof ở đầu handler, trước mọi DB call ---
+    const approveOtNoteObj = await request(app).put('/api/attendance/att-be2/approve-ot')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reviewer_note: { $gt: '' } });
+    assert(approveOtNoteObj.status === 400,
+      'TC-FUZZ-26: Approve OT reviewer_note object -> 400 (guard đầu handler)');
+
+    const rejectOtNoteObj = await request(app).put('/api/attendance/att-be2/reject-ot')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reviewer_note: { $gt: '' } });
+    assert(rejectOtNoteObj.status === 400,
+      'TC-FUZZ-27: Reject OT reviewer_note object -> 400 thay vì 500 trong try');
+
+    const projCodeObj = await request(app).post('/api/projects')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Dự án hợp lệ', code: { $gt: '' } });
+    assert(projCodeObj.status === 400,
+      'TC-FUZZ-28: Create project field phụ (code) object -> 400');
+
+    const corrApproveNoteObj = await request(app).put('/api/corrections/corr-be2/approve')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ reviewer_note: { $gt: '' } });
+    assert(corrApproveNoteObj.status === 400,
+      'TC-FUZZ-29: Approve correction reviewer_note object -> 400');
+
+    const projNoteObj = await request(app).post('/api/projects')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ name: 'Dự án hợp lệ', note: ['x'] });
+    assert(projNoteObj.status === 400,
+      'TC-FUZZ-30: Create project note dạng array -> 400');
+  } finally {
+    User.findById = orig.userFindById;
+    Expense.find = orig.expenseFind;
+    Expense.countDocuments = orig.expenseCount;
+    Project.find = orig.projectFind;
+    Attendance.findOne = orig.attFindOne;
+    Attendance.findById = orig.attFindById;
+    Correction.create = orig.corrCreate;
+  }
 }
 
 module.exports = runFuzzingTests;

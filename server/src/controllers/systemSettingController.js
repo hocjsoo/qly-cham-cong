@@ -1,6 +1,8 @@
 // controllers/systemSettingController.js - He thong cai dat
+const mongoose = require('mongoose');
 const SystemSetting = require('../models/SystemSetting');
 const { REQUEST_TYPES } = require('../utils/requestTypes');
+const { logAction } = require('../utils/auditLogger');
 
 // Chỉ giữ các field hiển thị hợp lệ của một mục quy định đơn từ
 const GUIDELINE_STRING_FIELDS = ['label', 'desc', 'timing', 'requirement', 'impact', 'color', 'bg'];
@@ -87,22 +89,78 @@ const updateSettings = async (req, res) => {
       ...(ALLOW_CUSTOM_GUIDELINES ? ['request_guidelines'] : []),
     ]);
 
+    // BE2-1/OP-5: chuẩn hóa trước, audit chỉ gồm field thực sự đổi (old -> new)
+    const before = settings.toObject ? settings.toObject() : { ...settings };
+    const changes = {};
     for (const [field, value] of Object.entries(req.body || {})) {
       if (!allowedFields.has(field)) continue;
       if (field === 'minor_late_mins' || field === 'medium_late_mins' || field === 'work_hours_per_day' || field === 'announcement_display_days' || field === 'anniversary_display_days') {
         const num = Number(value);
-        settings[field] = field === 'work_hours_per_day'
+        changes[field] = field === 'work_hours_per_day'
           ? Math.min(16, Math.max(1, Math.round(num) || 8))
           : num;
       } else if (field === 'request_guidelines') {
-        settings[field] = sanitizeIncomingRequestGuidelines(value);
+        changes[field] = sanitizeIncomingRequestGuidelines(value);
       } else {
-        settings[field] = value;
+        changes[field] = value;
       }
     }
 
-    await settings.save();
-    res.json({ message: 'Da luu cau hinh he thong thanh cong!', settings });
+    const oldValues = {};
+    const newValues = {};
+    for (const [field, value] of Object.entries(changes)) {
+      if (JSON.stringify(before[field] ?? null) !== JSON.stringify(value ?? null)) {
+        oldValues[field] = before[field] ?? null;
+        newValues[field] = value;
+      }
+    }
+
+    const applyChanges = async (session) => {
+      let doc = settings;
+      if (session) {
+        let query = SystemSetting.findOne({ key: 'global' });
+        if (query && typeof query.session === 'function') query = query.session(session);
+        doc = (await query) || settings;
+      }
+      for (const [field, value] of Object.entries(changes)) doc[field] = value;
+      await doc.save(session ? { session } : undefined);
+      if (Object.keys(newValues).length > 0 && req.user?._id) {
+        const auditArgs = {
+          performed_by: req.user._id,
+          action: 'SYSTEM_SETTING_UPDATED',
+          target_model: 'SystemSetting',
+          target_id: doc._id,
+          description: `Cập nhật cấu hình hệ thống: ${Object.keys(newValues).join(', ')}`,
+          old_values: oldValues,
+          new_values: newValues,
+          req,
+          session,
+        };
+        if (session) {
+          // BE2-1: strict cùng transaction — lỗi audit rollback cả lần lưu cấu hình
+          await logAction({ ...auditArgs, strict: true });
+        } else {
+          // Không có DB thật (mock/test): fire-and-forget như hành vi cũ, không chặn request
+          logAction(auditArgs).catch(() => {});
+        }
+      }
+      return doc;
+    };
+
+    let savedSettings = settings;
+    if (mongoose.connection.readyState === 1) {
+      const session = await mongoose.startSession();
+      try {
+        await session.withTransaction(async () => {
+          savedSettings = await applyChanges(session);
+        });
+      } finally {
+        await session.endSession();
+      }
+    } else {
+      savedSettings = await applyChanges(null);
+    }
+    res.json({ message: 'Da luu cau hinh he thong thanh cong!', settings: savedSettings });
   } catch (error) {
     console.error('UpdateSettings error:', error);
     res.status(500).json({ error: 'Loi cap nhat cai dat he thong.' });

@@ -993,7 +993,7 @@ export default function DashboardPage() {
                 <div style={{ fontWeight: 700, fontSize: '15px' }}>Vị trí check-in</div>
                 <div style={{ fontSize: '12px', color: 'var(--text-muted)' }}>{geo.full_name}</div>
               </div>
-              <button onClick={() => setGeo(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }}>
+              <button onClick={() => setGeo(null)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer' }} aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1032,7 +1032,7 @@ export default function DashboardPage() {
             {/* Header Bar with distinct border */}
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '20px', paddingBottom: '12px', borderBottom: '1px solid var(--border)' }}>
               <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--text)' }}>👤 Thông Tin Nhân Viên</h3>
-              <button onClick={() => setViewingStaffDetail(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }}><X size={18} /></button>
+              <button onClick={() => setViewingStaffDetail(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }} aria-label="Đóng"><X size={18} /></button>
             </div>
 
             {/* Avatar Header Section - Clean Block with no overlap */}
@@ -1125,7 +1125,7 @@ export default function DashboardPage() {
                 <Gift size={20} color="var(--yellow)" />
                 <h3 style={{ fontSize: '16px', fontWeight: 800, margin: 0, color: 'var(--yellow)' }}>🎉 Sự Kiện Sinh Nhật</h3>
               </div>
-              <button onClick={() => setSelectedBirthday(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }}><X size={18} /></button>
+              <button onClick={() => setSelectedBirthday(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }} aria-label="Đóng"><X size={18} /></button>
             </div>
 
             {/* Avatar Header Block — Clean non-overlapping layout */}
@@ -1213,7 +1213,7 @@ export default function DashboardPage() {
               <div style={{ fontWeight: 800, fontSize: '15px', color: '#8b5cf6', display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span>🎌 CHI TIẾT SỰ KIỆN / NGÀY LỄ</span>
               </div>
-              <button onClick={() => setSelectedHoliday(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }}><X size={18} /></button>
+              <button onClick={() => setSelectedHoliday(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }} aria-label="Đóng"><X size={18} /></button>
             </div>
 
             <div className="card" style={{ padding: '16px', marginBottom: '16px', background: 'rgba(139, 92, 246, 0.1)', border: '1px solid #8b5cf6', borderRadius: '12px' }}>
@@ -1247,7 +1247,7 @@ export default function DashboardPage() {
                   Từ chối ca chấm công
                 </h3>
               </div>
-              <button onClick={() => setRejectTarget(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }}><X size={18} /></button>
+              <button onClick={() => setRejectTarget(null)} className="btn btn--ghost" style={{ padding: '4px 8px' }} aria-label="Đóng"><X size={18} /></button>
             </div>
 
             <div style={{ background: 'var(--bg-input)', padding: '12px', borderRadius: '10px', marginBottom: '14px', border: '1px solid var(--border)' }}>
@@ -1343,7 +1343,7 @@ export default function DashboardPage() {
                 onClick={() => setSelectedAnnouncement(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1421,7 +1421,7 @@ export default function DashboardPage() {
                 onClick={() => setSelectedBirthday(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1552,7 +1552,7 @@ export default function DashboardPage() {
                 onClick={() => setSelectedAnniversary(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1684,7 +1684,7 @@ export default function DashboardPage() {
                 onClick={() => setSelectedHoliday(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1764,7 +1764,7 @@ export default function DashboardPage() {
                 onClick={() => setSelectedAnnouncement(null)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
@@ -1949,7 +1949,7 @@ export default function DashboardPage() {
                 onClick={() => setShowAnnivSettingsModal(false)}
                 className="btn btn--ghost"
                 style={{ width: '36px', height: '36px', borderRadius: '50%', padding: 0 }}
-              >
+              aria-label="Đóng">
                 <X size={18} />
               </button>
             </div>
