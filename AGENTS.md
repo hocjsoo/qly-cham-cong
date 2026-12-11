@@ -8,7 +8,8 @@ Hệ thống quản lý chấm công thông minh dành cho doanh nghiệp (~30�
 - **Deploy**: Vercel (frontend) + Render.com (backend) + MongoDB Atlas (DB)
 - **Auth**: JWT + bcrypt, role-based (admin / leader / employee)
 - **UI**: Mobile-first PWA, dark/light theme, vanilla CSS design system
-- **Testing**: Zero-Impact Test Suite (40 Suites / 309 Test Cases in-memory & Supertest)
+- **Testing**: Zero-Impact Test Suite (in-memory & Supertest) — số suite/test do runner tự báo khi chạy `npm test` trong `server/`, không ghi số cứng.
+- **Tài liệu bổ sung**: quy tắc tính công hiện hành `docs/business/labor-rules.md`; giám sát & giữ ấm Render free tier `docs/ops/monitoring.md`; rollback & xử lý sự cố `docs/ops/runbook-rollback.md`.
 
 ---
 
@@ -81,21 +82,21 @@ QLY_CHAM_CONG/
 │   │   ├── database/                # DB connection + seed
 │   │   ├── app.js                   # Pure Express app factory + route mounting
 │   │   └── server.js                # Live HTTP Server entry point (connectDB + listen)
-│   ├── tests/                       # 40 Test Suites / 309 Test Cases (Zero-Impact & Supertest)
+│   ├── tests/                       # Test Suites (Zero-Impact & Supertest; số lượng xem output runner)
 │   │   ├── runner.js                # Master test runner
 │   │   ├── unit/                    # 18 Unit test suites (Nghiệp vụ, Stepper, Lifecycle)
-│   │   ├── concurrency/             # Kiểm thử tranh chấp đồng thời
+│   │   ├── concurrency/             # Tranh chấp đồng thời (mô phỏng — không phải test code sản phẩm)
 │   │   ├── security/                # Fuzzing & NoSQL Injection resistance
 │   │   ├── performance/             # High-load benchmarks
-│   │   ├── mutation/                # Mutation testing engine
-│   │   └── integration/             # E2E, Transaction Rollback & Supertest HTTP Pipeline
+│   │   ├── mutation/                # Mutation engine (mô phỏng — không phải test code sản phẩm)
+│   │   └── integration/             # E2E, Transaction Rollback (mô phỏng — không phải test code sản phẩm) & Supertest HTTP Pipeline
 │   └── package.json
 │
 ├── .agents/AGENTS.md               # Agent rules & conventions
 ├── CLAUDE.md                       # AI development guide
 ├── CONTRIBUTING.md                 # Hướng dẫn đóng góp
 ├── README.md                       # Project documentation
-├── TEST_SCENARIOS.md               # Tài liệu 309 kịch bản kiểm thử
+├── TEST_SCENARIOS.md               # Tài liệu kịch bản kiểm thử (số lượng xem output runner)
 └── LICENSE                         # MIT License
 ```
 
@@ -143,6 +144,7 @@ Hệ thống có 3 vai trò chính. `roleMiddleware.js` tự động map tương
 | `/api/notifications` | notificationController | ✅ | — | CRUD; broadcast (admin/leader) |
 | `/api/holidays` | holidayController | ✅ | admin/leader | CRUD ngày lễ |
 | `/api/timesheet-lock` | timesheetLockController | ✅ | **admin only** | Chốt công tháng |
+| `/api/payroll-timesheet` | payrollTimesheetController | ✅ | **admin only** | Chốt công T1–T5: `GET /` gợi ý + entry đã xác nhận, `GET /export` xuất Excel, `PUT /entry` lưu/xác nhận giờ, `DELETE /entry/:userId/:date` xóa xác nhận, `POST /confirm-suggestions` xác nhận hàng loạt gợi ý T2–T4 |
 | `/api/health` | inline | ❌ | — | Health check endpoint (checks mongoose readyState) |
 
 ---
@@ -154,7 +156,7 @@ Hệ thống có 3 vai trò chính. `roleMiddleware.js` tự động map tương
 - GPS bắt buộc khi chấm công (tất cả loại check-in office, site, client, wfh)
 - **Anti-Fraud Chữ Ký Phần Cứng Vật Lý (`pure_hardware_uuid`)**:
   - Mã hóa từ GPU WebGL unmasked renderer, CPU cores, Screen resolution, Audio sample rate, Timezone.
-  - Chống 100% việc gian lận qua Tab ẩn danh (Incognito) hoặc chuyển trình duyệt (Chrome vs Edge) trên cùng 1 máy.
+  - Chống triệt để việc gian lận qua Tab ẩn danh (Incognito) hoặc chuyển trình duyệt (Chrome vs Edge) trên cùng 1 máy.
   - Tự động bắt chụp ảnh Selfie khi phát hiện dùng chung máy hoặc nhiều tài khoản.
 - **Trung Tâm Duyệt Cảnh Báo (Admin & Leader)**:
   - Khung duyệt selfie & thiết bị nghi vấn, hỗ trợ filter `Chờ duyệt`, `Thiết bị lạ`, `Kèm ảnh Selfie`, `Đã duyệt`, `Từ chối`.
@@ -166,9 +168,9 @@ Hệ thống có 3 vai trò chính. `roleMiddleware.js` tự động map tương
 
 ## Quy trình Kiểm thử
 
-Chạy bộ test suite 309 kịch bản:
+Chạy bộ test suite:
 ```bash
 cd server
 npm test
 ```
-Tất cả 309/309 test cases chạy hoàn toàn trên bộ nhớ In-Memory & Supertest, cam kết không tác động đến cơ sở dữ liệu thật trên MongoDB Atlas.
+Số suite/test case chính xác do runner tự báo trong output. Tất cả test cases chạy hoàn toàn trên bộ nhớ In-Memory & Supertest, cam kết không tác động đến cơ sở dữ liệu thật trên MongoDB Atlas. Coverage: `npm run test:coverage` (baseline: `docs/COVERAGE-BASELINE.md`).

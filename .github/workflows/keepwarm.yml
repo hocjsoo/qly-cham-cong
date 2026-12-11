@@ -1,0 +1,29 @@
+name: KeepWarm
+
+# Giữ ấm Render free tier: ping /api/health mỗi 5 phút theo cron của GitHub Actions.
+# LƯU Ý: GitHub cron KHÔNG chạy đúng từng phút tuyệt đối (có thể trễ vài phút,
+# bị delay khi tải cao, và có thể bị tắt với repo không có hoạt động >60 ngày
+# trên lịch schedule). Đây là lưới phụ giữ ấm, không thay thế được uptime
+# monitor chuyên dụng (xem docs/ops/monitoring.md).
+on:
+  schedule:
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+jobs:
+  keepwarm:
+    name: KeepWarm
+    runs-on: ubuntu-latest
+    steps:
+      - name: Ping health endpoint
+        run: |
+          set -o pipefail
+          curl -fsS --max-time 90 https://et-office-backend.onrender.com/api/health | tee /tmp/keepwarm.log
+      - name: Upload log (retention 7 days)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: keepwarm-log
+          path: /tmp/keepwarm.log
+          retention-days: 7
+          if-no-files-found: ignore

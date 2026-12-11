@@ -1,6 +1,6 @@
 # 🧪 TÀI LIỆU KỊCH BẢN KIỂM THỬ HỆ THỐNG TOÀN DIỆN (TEST SCENARIOS)
 **Dự án:** ET Office Portal — Hệ thống Quản lý Chấm công & Nhân sự Thông minh
-**Phiên bản kiểm thử:** 8.0.0 (Zero-Impact Resilience, Real Supertest HTTP Pipeline & Security Hardening — 40 Test Suites / 321 Test Cases)
+**Phiên bản kiểm thử:** 8.0.0 (Zero-Impact Resilience, Real Supertest HTTP Pipeline & Security Hardening — số suite/test xem output runner khi chạy `npm test`)
 **Tác giả:** Nguyễn Danh Học ([@hocjsoo](https://github.com/hocjsoo))
 
 ---
@@ -8,7 +8,7 @@
 ## 1. Mục đích & Cam kết An toàn (Zero-Impact Guarantee)
 
 Hệ thống kiểm thử này được thiết kế theo các tiêu chuẩn kỹ thuật nghiêm ngặt:
-1. **Không kết nối hoặc làm thay đổi MongoDB Atlas Prod**: Tất cả dữ liệu thử nghiệm đều chạy trên bộ nhớ (In-Memory Mock), cô lập 100%.
+1. **Không kết nối hoặc làm thay đổi MongoDB Atlas Prod**: Tất cả dữ liệu thử nghiệm đều chạy trên bộ nhớ (In-Memory Mock), cô lập hoàn toàn.
 2. **Không làm gián đoạn người dùng thật**: Các yêu cầu kiểm thử diễn ra hoàn toàn độc lập, không tạo bản ghi rác, không kích hoạt thông báo thật, không gửi email/push.
 3. **Kiểm thử Trực tiếp Express App & Supertest (HTTP Pipeline Integration)**: Gửi request HTTP thật qua Supertest với JWT Bearer Tokens, kiểm tra qua toàn bộ Route, Middleware Auth, Phân quyền RBAC và Response Serialization.
 4. **Kiểm thử Phá hoại & Bất thường (Chaos & Adversarial Testing)**: Kiểm thử tải đồng thời (Race Condition), dữ liệu rác/Fuzzing, lỗi giao dịch giữa chừng (Transaction Rollback) và cấy lỗi đột biến (Mutation Testing Engine).
@@ -31,7 +31,9 @@ npm test
 
 ---
 
-## 3. Danh mục Chi tiết Toàn bộ Các Phân hệ Kiểm thử (40 Suites / 321 Test Cases)
+## 3. Danh mục Chi tiết Toàn bộ Các Phân hệ Kiểm thử
+
+> Số suite/test case chính xác do runner tự báo khi chạy `npm test` — tài liệu không ghi số cứng.
 
 ### PHẦN A: KIỂM THỬ BACKEND & THUẬT TOÁN NGHIỆP VỤ (16 Suites)
 Bao gồm GPS Haversine, 4 mức đi muộn, tăng ca OT, phân quyền RBAC, chốt công ma trận, đơn từ, phép năm, chống gian lận phần cứng, đa phòng ban, đính chính giờ, ngày lễ, công trình, thông báo, thống kê dashboard, xuất Excel, xác thực mật khẩu, đa chi nhánh, ca làm việc.
@@ -52,7 +54,7 @@ Bao gồm E2E single user lifecycle, kịch bản đa tầng phức hợp nhân 
 | **TC-CTRL-02.3** | Real Controller | Sanitize nhân viên phòng khác | Nhân viên phòng Kinh Doanh | Tự động ẩn toàn bộ trường HR nhạy cảm |
 | **TC-CTRL-03.1** | Real Controller | Employee gọi `getAllUsers` | Nhân viên thông thường gọi API | Trả về 200 OK |
 | **TC-CTRL-03.2** | Real Controller | Employee nhận danh bạ whitelist | Tên, Email, SĐT, Chức vụ, Phòng | Nhận đúng thông tin danh bạ công khai |
-| **TC-CTRL-03.3** | Real Controller | Không rò rỉ dữ liệu riêng tư | Kiểm tra trường DOB, CCCD, Xe | Ẩn hoàn toàn 100% |
+| **TC-CTRL-03.3** | Real Controller | Không rò rỉ dữ liệu riêng tư | Kiểm tra trường DOB, CCCD, Xe | Ẩn hoàn toàn |
 | **TC-CTRL-04.1** | Real Controller | Leader sửa hồ sơ cá nhân | Gửi họ tên và SĐT mới | Trả về 200 OK thành công |
 | **TC-CTRL-04.2** | Real Controller | Lưu đúng dữ liệu vào database | Kiểm tra payload update | Họ tên và SĐT mới được lưu chính xác |
 | **TC-CTRL-05.1** | Real Controller | Non-admin gửi kèm trường xe | Employee gửi `parking_location` | Request không bị crash, 200 OK |
@@ -72,6 +74,8 @@ Bao gồm E2E single user lifecycle, kịch bản đa tầng phức hợp nhân 
 Bao gồm tính 10,000 tọa độ GPS (< 50ms), ma trận 3,100 ngày công (< 30ms), ký & xác thực 1,000 JWT (< 250ms), băm 5,000 hardware strings (< 30ms), kiểm tra rò rỉ bộ nhớ Heap (< 15MB Delta), xuất CSV 500 nhân sự (< 25ms).
 
 ### PHẦN E: KIỂM THỬ ĐỒNG THỜI, BẢO MẬT & ĐỘ BỀN HỆ THỐNG (RESILIENCE) (4 Suites / 19 Test Cases)
+
+> Ba suite `raceCondition.test.js` (concurrency), `transactionRollback.test.js` (integration) và `mutationEngine.test.js` (mutation) là **mô phỏng — không phải test code sản phẩm**. Chúng không import/gọi trực tiếp code sản xuất.
 
 | Test ID | Phân hệ (Module) | Kịch bản kiểm thử | Mô phỏng Tình huống (Scenario) | Kết quả mong đợi (Expected Output) |
 |---|---|---|---|---|
@@ -131,7 +135,7 @@ Bao gồm tính 10,000 tọa độ GPS (< 50ms), ma trận 3,100 ngày công (< 
 ```
 server/
 ├── tests/
-│   ├── runner.js                      # Bộ điều phối chạy test toàn diện (40 Suites / 321 Test Cases)
+│   ├── runner.js                      # Bộ điều phối chạy test toàn diện (số suite/test xem output runner)
 │   ├── unit/                          # 18 Backend Unit & Expert Suites
 │   │   ├── attendance.test.js
 │   │   ├── clientAuthStore.test.js
@@ -158,18 +162,18 @@ server/
 │   │   ├── timesheetLock.test.js
 │   │   └── userManagement.test.js
 │   ├── concurrency/
-│   │   └── raceCondition.test.js      # [CONC] Kiểm thử tranh chấp đồng thời & race conditions
+│   │   └── raceCondition.test.js      # [CONC] Mô phỏng tranh chấp đồng thời — không phải test code sản phẩm
 │   ├── security/
 │   │   └── fuzzingPayloads.test.js    # [FUZZ] Kiểm thử dữ liệu rác, NoSQL injection, toạ độ phi lý
 │   ├── performance/
 │   │   └── performanceBenchmarks.test.js # [PERF] Đo lường thông lượng & Benchmark tải cao
 │   ├── mutation/
-│   │   └── mutationEngine.test.js     # [MUT] Động cơ cấy lỗi đột biến và tiêu diệt Mutants
+│   │   └── mutationEngine.test.js     # [MUT] Mô phỏng cấy lỗi đột biến — không phải test code sản phẩm
 │   └── integration/
 │       ├── advancedScenarios.test.js
 │       ├── controllerIntegration.test.js # [CTRL] Kiểm thử trực tiếp Controller & Express Middleware thật
 │       ├── e2eScenario.test.js
-│       └── transactionRollback.test.js# [TX] Kiểm thử xử lý sự cố giao dịch & Rollback
+│       └── transactionRollback.test.js# [TX] Mô phỏng xử lý sự cố giao dịch & Rollback — không phải test code sản phẩm
 └── package.json                       # Script "test": "node tests/runner.js"
 ```
 

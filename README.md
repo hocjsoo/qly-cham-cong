@@ -4,8 +4,6 @@
   <img src="https://img.shields.io/badge/Node.js-20+-339933?style=for-the-badge&logo=node.js&logoColor=white" alt="Node.js" />
   <img src="https://img.shields.io/badge/Express-4-000000?style=for-the-badge&logo=express&logoColor=white" alt="Express 4" />
   <img src="https://img.shields.io/badge/MongoDB-Atlas-47A248?style=for-the-badge&logo=mongodb&logoColor=white" alt="MongoDB Atlas" />
-  <img src="https://img.shields.io/badge/Tests-321%20Passed-brightgreen?style=for-the-badge" alt="Tests 321 Passed" />
-  <img src="https://img.shields.io/badge/Coverage-100%25-brightgreen?style=for-the-badge" alt="Coverage 100%" />
   <img src="https://img.shields.io/badge/License-MIT-blue?style=for-the-badge" alt="License" />
 </p>
 
@@ -32,7 +30,7 @@
 5. [Phân Quyền Hệ Thống (RBAC Matrix)](#-phân-quyền-hệ-thống-rbac-matrix)
 6. [Bảo Mật & Anti-Fraud Đa Tầng](#-bảo-mật--anti-fraud-đa-tầng)
 7. [Danh Mục API Endpoints](#-danh-mục-api-endpoints)
-8. [Hệ Thống Kiểm Thử (40 Suites / 321 Tests)](#-hệ-thống-kiểm-thử-40-suites--321-tests)
+8. [Hệ Thống Kiểm Thử](#-hệ-thống-kiểm-thử)
 9. [Hướng Dẫn Cài Đặt & Khởi Chạy](#-hướng-dẫn-cài-đặt--khởi-chạy)
 10. [Cấu Trúc Thư Mục Dự Án](#-cấu-trúc-thư-mục-dự-án)
 11. [Tài Liệu Liên Quan](#-tài-liệu-liên-quan)
@@ -47,7 +45,7 @@
 - **Frontend**: React 19 + Vite 8 + Tailwind/Vanilla CSS Design System + Zustand + Lucide Icons + Leaflet GPS Picker.
 - **Backend**: Node.js 20+ + Express 4 + Mongoose 9 + JWT + bcrypt + ExcelJS / PDFKit.
 - **Database**: MongoDB Atlas (Cloud) với kiến trúc Data Isolation & Multi-tenant Indexing.
-- **Testing Engine**: 40 Test Suites / 321 Test Cases tự động (Zero-Impact In-Memory & Supertest Pipeline).
+- **Testing Engine**: Test Suites tự động (Zero-Impact In-Memory & Supertest Pipeline). Chạy `npm test` trong `server/` — số suite/test xem output runner tự báo, không ghi số cứng trong tài liệu.
 
 ---
 
@@ -200,7 +198,7 @@
 4. **Bảo Vệ Tầng Mạng & Input Validation**:
    - Rate limiting chống Brute-force & DDoS.
    - Fuzzing & NoSQL Injection sanitization trên toàn bộ input.
-   - Transaction Rollback bảo toàn 100% dữ liệu khi xảy ra sự cố giữa chừng.
+   - Transaction Rollback bảo toàn toàn bộ dữ liệu khi xảy ra sự cố giữa chừng.
 
 ---
 
@@ -239,26 +237,17 @@
 
 ---
 
-## 🧪 Hệ Thống Kiểm Thử (40 Suites / 321 Tests)
+## 🧪 Hệ Thống Kiểm Thử
 
-Hệ thống được bảo vệ bởi bộ test tự động chuyên sâu với **40 Test Suites** và **321 Test Cases** chạy theo cơ chế **Zero-Impact In-Memory & Supertest Pipeline** (không ảnh hưởng tới cơ sở dữ liệu thật trên MongoDB Atlas).
+Hệ thống được bảo vệ bởi bộ test tự động chuyên sâu chạy theo cơ chế **Zero-Impact In-Memory & Supertest Pipeline** (không ảnh hưởng tới cơ sở dữ liệu thật trên MongoDB Atlas). Số lượng suite/test chính xác do runner tự báo khi chạy — xem output của `npm test`, không ghi số cứng trong tài liệu.
 
 ```bash
 cd server && npm test
 ```
 
-```
-=========================================================================
-📊 BÁO CÁO TỔNG KẾT KẾT QUẢ KIỂM THỬ (TEST SUMMARY REPORT)
--------------------------------------------------------------------------
-  • Tổng số kịch bản test (Test Cases) : 321
-  • Kịch bản ĐẠT (Passed)              : 321
-  • Kịch bản LỖI (Failed)              : 0
-  • Tỷ lệ thành công (Pass Rate)       : 100%
-  • Thời gian thực thi (Execution)     : ~1.1s
-  • Cơ sở dữ liệu Prod (MongoDB Atlas) : HOÀN TOÀN NGUYÊN VẸN (0 TÁC ĐỘNG)
-=========================================================================
-```
+Runner tự in báo cáo tổng kết (tổng số test, passed, failed, pass rate, thời gian) cuối mỗi lần chạy. Coverage xem baseline tại [`docs/COVERAGE-BASELINE.md`](./docs/COVERAGE-BASELINE.md) hoặc chạy `npm run test:coverage` trong `server/`.
+
+> Lưu ý: 3 suite mô phỏng `mutationEngine.test.js`, `raceCondition.test.js`, `transactionRollback.test.js` là mô phỏng — không phải test code sản phẩm.
 
 Chi tiết kịch bản được mô tả tại [TEST_SCENARIOS.md](./TEST_SCENARIOS.md).
 
@@ -357,14 +346,14 @@ QLY_CHAM_CONG/
 │   │   ├── database/                # DB Connection & Seed Data
 │   │   ├── app.js                   # Express App Factory
 │   │   └── server.js                # Server Entry Point
-│   ├── tests/                       # 40 Test Suites / 321 Tests
+│   ├── tests/                       # Test Suites (số lượng xem output runner)
 │   └── package.json
 │
 ├── docs/                            # Tài liệu & Assets
 │   └── assets/screenshots/          # Bộ ảnh chụp thực tế chất lượng cao
 ├── CONTRIBUTING.md                 # Hướng dẫn đóng góp & quy chuẩn code
 ├── HUONG_DAN_SU_DUNG.md            # Hướng dẫn sử dụng chi tiết có hình ảnh
-├── TEST_SCENARIOS.md               # Tài liệu 321 kịch bản kiểm thử
+├── TEST_SCENARIOS.md               # Tài liệu kịch bản kiểm thử
 ├── product.md                      # Đặc tả kỹ thuật & nghiệp vụ sản phẩm
 └── LICENSE                         # Giấy phép MIT
 ```
@@ -374,7 +363,7 @@ QLY_CHAM_CONG/
 ## 📚 Tài Liệu Liên Quan
 
 - 📖 [Hướng Dẫn Sử Dụng Chi Tiết](./HUONG_DAN_SU_DUNG.md)
-- 🧪 [Chi Tiết 321 Kịch Bản Kiểm Thử](./TEST_SCENARIOS.md)
+- 🧪 [Chi Tiết Kịch Bản Kiểm Thử](./TEST_SCENARIOS.md)
 - 📋 [Quy Chuẩn Đóng Góp & Phát Triển](./CONTRIBUTING.md)
 - 📐 [Đặc Tả Nghiệp Vụ Sản Phẩm](./product.md)
 - 💻 [Tài Liệu Frontend Client](./client/README.md)
