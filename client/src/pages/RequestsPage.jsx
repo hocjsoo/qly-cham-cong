@@ -319,6 +319,15 @@ export default function RequestsPage() {
 
   const [mineList, setMineList] = useState([]);
   const [pendingList, setPendingList] = useState([]);
+  // Duyệt hàng loạt ở tab Cần duyệt: chỉ các đơn pending đã tích, duyệt tuần tự từng đơn.
+  const [selectedRequestIds, setSelectedRequestIds] = useState([]);
+  const [bulkApproving, setBulkApproving] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState(0);
+  const toggleRequestSelection = (id, checked) => {
+    setSelectedRequestIds(prev => checked
+      ? (prev.includes(id) ? prev : [...prev, id])
+      : prev.filter(x => x !== id));
+  };
   // Bảng đơn công khai (mọi nhân sự đều xem được đơn ĐÃ DUYỆT của nhau)
   const [companyList, setCompanyList] = useState([]);
   const companyControllerRef = useRef(null);
@@ -532,6 +541,11 @@ export default function RequestsPage() {
   useEffect(() => {
     setRequestPage(1);
   }, [tab, statusFilter, typeFilter, monthFilter, debouncedSearch]);
+
+  // Đổi tab/bộ lọc/trang thì bỏ chọn cũ — tránh duyệt nhầm đơn không còn hiển thị.
+  useEffect(() => {
+    setSelectedRequestIds([]);
+  }, [tab, statusFilter, typeFilter, monthFilter, debouncedSearch, requestPage]);
 
   const selfieCacheRef = useRef(new Map());
   const selfieRequestRef = useRef(new Map());
@@ -943,6 +957,46 @@ export default function RequestsPage() {
     } catch (err) {
       toast.error(err?.response?.data?.error || 'Lỗi duyệt đơn');
     }
+  };
+
+  const handleApproveSelected = () => {
+    const ids = [...selectedRequestIds];
+    if (!ids.length) return;
+    setConfirm({
+      title: 'Phê duyệt các đơn đã tích',
+      message: `Phê duyệt ${ids.length} đơn đã chọn? Hệ thống sẽ áp dụng hậu quả của từng đơn theo loại đơn hiện có (trừ quỹ phép, ghi nhận giờ công, tính tăng ca...). Đơn thuộc tháng đã khóa hoặc đã được xử lý sẽ bị chặn riêng và vẫn còn trong danh sách.`,
+      confirmLabel: `Phê duyệt ${ids.length} đơn`,
+      danger: false,
+      onConfirm: async () => {
+        setConfirm(null);
+        setBulkApproving(true);
+        let ok = 0;
+        const failedIds = [];
+        let firstError = '';
+        // Tuần tự từng đơn bằng đúng API của luồng duyệt lẻ — không Promise.all vì mỗi đơn
+        // có transaction riêng và tháng khóa có thể chặn từng đơn.
+        for (let i = 0; i < ids.length; i++) {
+          setBulkProgress(i + 1);
+          try {
+            await api.put(`/requests/${ids[i]}/approve`);
+            ok += 1;
+          } catch (err) {
+            failedIds.push(ids[i]);
+            if (!firstError) firstError = err?.response?.data?.error || err?.message || 'Lỗi phê duyệt';
+          }
+        }
+        clearPendingCountCache();
+        setBulkApproving(false);
+        setBulkProgress(0);
+        setSelectedRequestIds(failedIds);
+        if (!failedIds.length) {
+          toast.success(`Đã phê duyệt thành công ${ok}/${ids.length} đơn ✅`);
+        } else {
+          toast.error(`Phê duyệt ${ok}/${ids.length} đơn thành công, ${failedIds.length} đơn thất bại. Lỗi đầu tiên: ${firstError}`, { duration: 8000 });
+        }
+        loadData();
+      }
+    });
   };
 
   const handleConfirmReject = async () => {
@@ -1472,6 +1526,32 @@ export default function RequestsPage() {
             </div>
 
             {/* List Rendering */}
+            {tab === 'pending' && selectedRequestIds.length > 0 && (
+              <div style={{ position: 'sticky', top: '64px', zIndex: 30, display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap', background: 'var(--bg-card)', border: '1px solid var(--primary)', borderRadius: '12px', padding: '10px 12px', marginBottom: '12px', boxShadow: 'var(--shadow-md)' }}>
+                <span style={{ fontSize: '13px', fontWeight: 700, color: 'var(--text)' }}>
+                  Đã chọn {selectedRequestIds.length} đơn
+                </span>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={bulkApproving}
+                  onClick={handleApproveSelected}
+                  style={{ flex: 1, minWidth: '180px', fontWeight: 700 }}
+                >
+                  {bulkApproving
+                    ? `Đang phê duyệt ${bulkProgress}/${selectedRequestIds.length}...`
+                    : `Phê duyệt các đơn đã tích (${selectedRequestIds.length})`}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={bulkApproving}
+                  onClick={() => setSelectedRequestIds([])}
+                >
+                  Bỏ chọn
+                </button>
+              </div>
+            )}
             {loading ? (
               <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                 {[1, 2, 3].map(i => <div key={i} className="skeleton-card" style={{ height: '110px', borderRadius: '14px' }} />)}
@@ -1516,6 +1596,20 @@ export default function RequestsPage() {
                       {/* Header Row */}
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '10px' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                          {tab === 'pending' && r.status === 'pending' && canManage && (
+                            <label
+                              style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minWidth: '44px', minHeight: '44px', margin: '-10px 2px -10px -6px', cursor: 'pointer' }}
+                              title="Chọn để phê duyệt hàng loạt"
+                            >
+                              <input
+                                type="checkbox"
+                                checked={selectedRequestIds.includes(r._id)}
+                                onChange={(e) => toggleRequestSelection(r._id, e.target.checked)}
+                                aria-label={`Chọn đơn ${typeCfg.label} của ${displayName} ngày ${formatDate(r.start_date)} để phê duyệt hàng loạt`}
+                                style={{ width: '20px', height: '20px', accentColor: 'var(--primary)' }}
+                              />
+                            </label>
+                          )}
                           <span style={{
                             fontSize: '12px', fontWeight: 800, color: typeCfg.color, background: typeCfg.bg,
                             padding: '3px 8px', borderRadius: '6px', border: `1px solid ${typeCfg.color}22`
