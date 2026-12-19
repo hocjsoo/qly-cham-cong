@@ -290,7 +290,7 @@ export default function HistoryPage() {
     return `${hh}:${mm}`;
   };
 
-  const computeLiveSummary = (inTime, outTime, workEndTime = '18:30', otStartTime = '18:30', isOvernightCheckout = false) => {
+  const computeLiveSummary = (inTime, outTime, workEndTime = '18:30', otStartTime = '18:30', isOvernightCheckout = false, lunchStart = '12:30', lunchEnd = '14:00') => {
     if (!inTime || !outTime) return null;
     const [inH, inM] = inTime.split(':').map(Number);
     const [outH, outM] = outTime.split(':').map(Number);
@@ -301,7 +301,13 @@ export default function HistoryPage() {
     }
     if (outMins <= inMins) return { totalHours: 0, otHours: 0 };
     const diffMins = outMins - inMins;
-    const totalHours = parseFloat((diffMins / 60).toFixed(1));
+    // Trừ 1,5h nghỉ trưa (mặc định 12:30–14:00) đúng như backend
+    const [lsH, lsM] = (lunchStart || '12:30').split(':').map(Number);
+    const [leH, leM] = (lunchEnd || '14:00').split(':').map(Number);
+    const lunchStartMins = lsH * 60 + lsM;
+    const lunchEndMins = leH * 60 + leM;
+    const lunchOverlapMins = Math.max(0, Math.min(outMins, lunchEndMins) - Math.max(inMins, lunchStartMins));
+    const totalHours = parseFloat((Math.max(0, diffMins - lunchOverlapMins) / 60).toFixed(1));
 
     const [otH, otM] = (otStartTime || '18:30').split(':').map(Number);
     const otStartMins = otH * 60 + otM;
@@ -1062,7 +1068,9 @@ export default function HistoryPage() {
           overrideForm.check_out_time,
           settings?.work_end_time || '18:30',
           settings?.ot_start_time || '18:30',
-          overrideForm.is_overnight_checkout
+          overrideForm.is_overnight_checkout,
+          settings?.lunch_break_start || '12:30',
+          settings?.lunch_break_end || '14:00'
         );
 
         const shiftFormDate = (offsetDays) => {
