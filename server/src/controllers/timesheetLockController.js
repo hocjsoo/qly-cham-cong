@@ -453,25 +453,39 @@ const toggleLock = async (req, res) => {
 
 // POST /api/timesheet-lock/override-cell - Chỉnh sửa ô công & xác nhận giờ OT (Admin duyệt ký hiệu, lý do & giờ OT)
 const overrideCell = async (req, res) => {
-  const { user_id, date, new_symbol, reason, ot_hours, custom_notes } = req.body;
+  const { user_id, date, new_symbol, reason, ot_hours, custom_notes, worked_hours } = req.body;
 
   if (!user_id || !date || (!reason || !reason.trim())) {
     return res.status(400).json({ error: 'Ký hiệu công và Lý do chỉnh sửa là bắt buộc.' });
   }
 
-  // Bắt buộc new_symbol phải được truyền tường minh dưới dạng chuỗi (chuỗi ký hiệu hoặc chuỗi rỗng '' cho ngày chỉ tính OT/không công)
-  if (typeof new_symbol !== 'string') {
-    return res.status(400).json({
-      error: 'Ký hiệu công là bắt buộc (vui lòng truyền chuỗi ký hiệu hợp lệ hoặc chuỗi rỗng "" để chỉ tính OT/không tính công).'
-    });
+  // Admin nhập số giờ làm thực tế (0–8h, tối đa 2 chữ số thập phân) thay cho ký hiệu làm tròn
+  const hasWorkedHours = worked_hours !== undefined && worked_hours !== null && worked_hours !== '';
+  let manualHours = null;
+  if (hasWorkedHours) {
+    manualHours = Number(worked_hours);
+    if (!Number.isFinite(manualHours) || manualHours <= 0 || manualHours > 8
+      || Math.abs(manualHours * 100 - Math.round(manualHours * 100)) > 1e-6) {
+      return res.status(400).json({
+        error: 'Số giờ làm không hợp lệ: phải từ 0,01 đến 8 giờ và tối đa 2 chữ số thập phân (ví dụ 7.5).'
+      });
+    }
   }
 
-  const rawSymbol = new_symbol.trim();
+  // Bắt buộc new_symbol phải là chuỗi (ký hiệu hoặc '' cho ngày chỉ tính OT/không công),
+  // trừ khi Admin truyền worked_hours để nhập giờ thực tế.
+  let rawSymbol = '';
+  if (typeof new_symbol === 'string') rawSymbol = new_symbol.trim();
+  else if (!hasWorkedHours) {
+    return res.status(400).json({
+      error: 'Ký hiệu công là bắt buộc (vui lòng truyền chuỗi ký hiệu hợp lệ, số giờ làm hoặc chuỗi rỗng "" để chỉ tính OT/không tính công).'
+    });
+  }
 
   // 1. Kiểm tra tính hợp lệ của Ký hiệu công (ngăn chặn ký hiệu lạ / dữ liệu không nhất quán)
   // [NEW 20/10/2026] Chấp nhận ký hiệu công trừ động theo phút thiếu: 0,875x / 0,9375x / 0,75x...
   const isProRataSymbol = /^0[.,]\d+x$/.test(rawSymbol);
-  if (rawSymbol !== '' && !SYMBOL_TO_STATUS_MAP[rawSymbol] && !isProRataSymbol) {
+  if (!hasWorkedHours && rawSymbol !== '' && !SYMBOL_TO_STATUS_MAP[rawSymbol] && !isProRataSymbol) {
     return res.status(400).json({
       error: 'Ký hiệu công không hợp lệ. Chỉ chấp nhận: x, 0,75x, 0,5x, 1,5x, 1,75x, 2x, 3x, CT1, CT2, WFH, P, O, KL, K, L hoặc để trống (chỉ tính OT).'
     });
@@ -686,6 +700,7 @@ const overrideCell = async (req, res) => {
       check_out_lng: attendance.check_out_lng,
       total_hours: attendance.total_hours,
       work_units: attendance.work_units,
+      manual_hours: attendance.manual_hours,
       ot_hours: attendance.ot_hours,
       status: attendance.status,
       notes: attendance.notes,
@@ -711,6 +726,7 @@ const overrideCell = async (req, res) => {
       originalDocState = {
         total_hours: attendance.total_hours,
         work_units: attendance.work_units,
+        manual_hours: attendance.manual_hours,
         ot_hours: attendance.ot_hours,
         is_late: attendance.is_late,
         late_minutes: attendance.late_minutes,
@@ -747,7 +763,19 @@ const overrideCell = async (req, res) => {
       status: 'present',
       notes: `Công trừ theo phút thiếu (${rawSymbol})`,
     } : null;
-    const targetConfig = SYMBOL_TO_STATUS_MAP[rawSymbol] || proRataConfig || SYMBOL_TO_STATUS_MAP[''];
+    // Admin nhập giờ làm thực tế (0–8h): total_hours = đúng số giờ, work_units = giờ/8,
+    // manual_hours được ưu tiên khi gợi ý T1 ở bảng chốt công.
+    const manualConfig = hasWorkedHours ? {
+      total_hours: Math.round(manualHours * 100) / 100,
+      work_units: Math.round((manualHours / 8) * 10000) / 10000,
+      is_late: false,
+      late_tier: 'on_time',
+      check_in_type: attendance?.check_in_type || 'office',
+      status: 'present',
+      notes: `Admin nhập ${manualHours}h giờ làm thực tế`,
+    } : null;
+    if (manualConfig) rawSymbol = '';
+    const targetConfig = manualConfig || SYMBOL_TO_STATUS_MAP[rawSymbol] || proRataConfig || SYMBOL_TO_STATUS_MAP[''];
 
     // 2. Kiểm tra tính hợp lệ của Giờ OT: Số hữu hạn, 0 <= OT <= 16, bước 0.5h
     let confirmedOtHours = attendance?.ot_hours || 0;
@@ -762,17 +790,18 @@ const overrideCell = async (req, res) => {
     }
 
     const otNotePart = confirmedOtHours > 0 ? ` (+${confirmedOtHours}h OT)` : '';
-    const symbolLabel = rawSymbol ? `[${rawSymbol}]` : '[TRỐNG]';
+    const symbolLabel = manualConfig ? `[${manualHours}h]` : (rawSymbol ? `[${rawSymbol}]` : '[TRỐNG]');
     const noteContent = custom_notes
       ? `${custom_notes}${otNotePart} | Sửa: ${reason.trim()}`
       : `Ký hiệu: ${symbolLabel}${otNotePart} | ${targetConfig.notes || ''} | Sửa: ${reason.trim()}`;
 
-    if (rawSymbol === '') {
+    if (rawSymbol === '' && !manualConfig) {
       // Khi override về rỗng / không công / chỉ tính OT:
       // Xóa giờ chấm công & cờ muộn/sớm cũ; bảo toàn dữ liệu GPS/Selfie làm chứng từ forensic (snapshot gốc đã được lưu trọn vẹn vào AttendanceAuditLog)
       if (attendance) {
         attendance.total_hours = targetConfig.total_hours; // 0
         attendance.work_units = targetConfig.work_units !== undefined ? targetConfig.work_units : 0; // 0
+        attendance.manual_hours = null;
         attendance.ot_hours = confirmedOtHours;
         attendance.ot_status = confirmedOtHours > 0 ? 'approved' : 'none';
         if (confirmedOtHours > 0) {
@@ -806,6 +835,7 @@ const overrideCell = async (req, res) => {
           date,
           total_hours: targetConfig.total_hours, // 0
           work_units: targetConfig.work_units !== undefined ? targetConfig.work_units : 0, // 0
+          manual_hours: null,
           ot_hours: confirmedOtHours,
           ot_status: confirmedOtHours > 0 ? 'approved' : 'none',
           ot_approved_by: confirmedOtHours > 0 ? req.user._id : null,
@@ -834,6 +864,7 @@ const overrideCell = async (req, res) => {
       if (attendance) {
         attendance.total_hours = targetConfig.total_hours;
         attendance.work_units = targetConfig.work_units !== undefined ? targetConfig.work_units : 1.0;
+        attendance.manual_hours = manualConfig ? manualHours : null;
         attendance.ot_hours = confirmedOtHours;
         attendance.ot_status = confirmedOtHours > 0 ? 'approved' : (attendance.is_overnight ? 'rejected' : 'none');
         if (confirmedOtHours > 0) {
@@ -865,6 +896,7 @@ const overrideCell = async (req, res) => {
           date,
           total_hours: targetConfig.total_hours,
           work_units: targetConfig.work_units !== undefined ? targetConfig.work_units : 1.0,
+          manual_hours: manualConfig ? manualHours : null,
           ot_hours: confirmedOtHours,
           ot_status: confirmedOtHours > 0 ? 'approved' : 'none',
           ot_approved_by: confirmedOtHours > 0 ? req.user._id : null,
@@ -895,9 +927,11 @@ const overrideCell = async (req, res) => {
     const user = await userFindQuery;
 
     // Lưu Lịch Sử Audit Log (bao gồm snapshot chi tiết trước và sau khi thay đổi)
-    const auditSymbolDisplay = rawSymbol
-      ? (confirmedOtHours > 0 ? `${rawSymbol} (+${confirmedOtHours}h OT)` : rawSymbol)
-      : (confirmedOtHours > 0 ? `Chỉ OT (+${confirmedOtHours}h)` : 'Không công (0 công)');
+    const auditSymbolDisplay = manualConfig
+      ? `Nhập ${manualHours}h${confirmedOtHours > 0 ? ` (+${confirmedOtHours}h OT)` : ''}`
+      : rawSymbol
+        ? (confirmedOtHours > 0 ? `${rawSymbol} (+${confirmedOtHours}h OT)` : rawSymbol)
+        : (confirmedOtHours > 0 ? `Chỉ OT (+${confirmedOtHours}h)` : 'Không công (0 công)');
 
     const auditLogPayload = {
       attendance_id: attendance._id,
@@ -916,6 +950,7 @@ const overrideCell = async (req, res) => {
         check_out_time: attendance.check_out_time,
         total_hours: attendance.total_hours,
         work_units: attendance.work_units,
+        manual_hours: attendance.manual_hours,
         ot_hours: attendance.ot_hours,
         status: attendance.status,
         notes: attendance.notes,
@@ -932,9 +967,11 @@ const overrideCell = async (req, res) => {
     );
     auditLog = Array.isArray(createdAudit) ? createdAudit[0] : createdAudit;
 
-    displayMsg = rawSymbol
-      ? `Đã điều chỉnh ô công ngày ${date} thành [${rawSymbol}]${confirmedOtHours > 0 ? ` (+${confirmedOtHours}h OT)` : ''} ✅`
-      : `Đã cập nhật ngày ${date}${confirmedOtHours > 0 ? ` (+${confirmedOtHours}h OT)` : ' (không tính công)'} ✅`;
+    displayMsg = manualConfig
+      ? `Đã lưu ${manualHours}h giờ làm ngày ${date}${confirmedOtHours > 0 ? ` (+${confirmedOtHours}h OT)` : ''} ✅`
+      : rawSymbol
+        ? `Đã điều chỉnh ô công ngày ${date} thành [${rawSymbol}]${confirmedOtHours > 0 ? ` (+${confirmedOtHours}h OT)` : ''} ✅`
+        : `Đã cập nhật ngày ${date}${confirmedOtHours > 0 ? ` (+${confirmedOtHours}h OT)` : ' (không tính công)'} ✅`;
   };
 
   try {

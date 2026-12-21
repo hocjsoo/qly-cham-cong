@@ -101,7 +101,7 @@ function HourInput({ label, value, max, disabled, onChange }) {
     <label style={{ display: 'flex', flexDirection: 'column', gap: '2px', fontSize: '10.5px', color: 'var(--text-secondary)' }}>
       {label} <small style={{ opacity: 0.7 }}>(tối đa {max}h)</small>
       <input
-        type="number" className="form-input" step="0.25" min="0" max={max}
+        type="number" className="form-input" step="0.01" min="0" max={max}
         value={value ?? ''} disabled={disabled}
         onChange={e => onChange(e.target.value === '' ? null : Number(e.target.value))}
         style={{ padding: '4px 6px', fontSize: '12px', width: '100%' }}

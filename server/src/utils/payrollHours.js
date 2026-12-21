@@ -185,6 +185,16 @@ const suggestDayHours = ({ symbol, att, date, weekday, isHoliday = false, window
   if (!hasOwnDayWork) flags.push('NO_DATA');
   else if (hasIn !== hasOut) flags.push('MISSING_PUNCH');
 
+  // Admin nhập số giờ làm thực tế (không chấm công): dùng đúng số giờ, không làm tròn 0,25
+  const manualHoursRaw = att ? Number(att.manual_hours) : NaN;
+  const manualHours = Number.isFinite(manualHoursRaw) && manualHoursRaw > 0
+    ? Math.min(8, Math.round(manualHoursRaw * 100) / 100)
+    : null;
+  if (manualHours !== null) {
+    const idx = flags.indexOf('NO_DATA');
+    if (idx !== -1) flags.splice(idx, 1);
+  }
+
   const base = { t1: 0, t2: 0, t3: 0, t4: 0, t5: 0, wfh_credit: 0 };
 
   // 1) WFH — không tính OT/ca đêm, mặc định 0,5 công (Admin nâng lên 1,0 khi bất khả kháng)
@@ -224,7 +234,9 @@ const suggestDayHours = ({ symbol, att, date, weekday, isHoliday = false, window
 
   // 6) Ngày làm việc thường (T2–T7)
   let t1 = 0;
-  if (hasIn && hasOut) {
+  if (manualHours !== null) {
+    t1 = manualHours;
+  } else if (hasIn && hasOut) {
     const standardMinutes = overlapMinutes(interval, morningStart, lunchStart)
       + overlapMinutes(interval, lunchEnd, workEnd);
     t1 = toHours(Math.min(8 * 60, standardMinutes));

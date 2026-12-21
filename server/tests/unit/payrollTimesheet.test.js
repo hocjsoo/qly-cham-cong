@@ -161,6 +161,13 @@ function runPayrollTimesheetTests(assert) {
     'TC-PT-25: Giờ hợp lệ trong [0..giới hạn] và đúng bước 0,25');
   assert(!controller.isValidHour('t1', 8.5) && !controller.isValidHour('t4', 9) && !controller.isValidHour('t2', 0.3),
     'TC-PT-26: Từ chối giờ vượt trần hoặc sai bước 0,25');
+  assert(controller.isValidHour('t1', 7.35) && controller.isValidHour('t1', 7.5) && !controller.isValidHour('t1', 7.355),
+    'TC-PT-26b: T1 cho phép giờ làm thực tế tối đa 2 chữ số thập phân (7.35), vẫn chặn 7.355');
+  const manualSuggest = rawSuggest('0,9375x', { manual_hours: 7.5, total_hours: 7.5, work_units: 0.9375 }, T3, 4);
+  assert(manualSuggest.t1 === 7.5,
+    'TC-PT-26c: Ngày Admin nhập tay 7,5h (không chấm công) → T1 gợi ý đúng 7,5h, không làm tròn 0,25');
+  assert(resolveStructuredTimesheetSymbol({ status: 'present', work_units: 0.9375, manual_hours: 7.5, total_hours: 7.5 }) === '0,9375x',
+    'TC-PT-26d: Ký hiệu ngày nhập giờ đi theo công số (0,9375x → Bảng công hiển thị 7.5h)');
   const picked = controller.pickEntryPayload({
     user_id: 'u1', date: T3, t1: 8, t2: 1, t3: 0, t4: 0, t5: 0, wfh_credit: 0.5, note: 'ok',
     is_locked: false, updated_by_name: 'hacker', role: 'employee',

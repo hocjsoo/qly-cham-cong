@@ -62,6 +62,11 @@ const attendanceSchema = new mongoose.Schema(
       type: Number,
       default: 0,
     },
+    // Số giờ làm Admin tự nhập (thay cho chấm công / ký hiệu làm tròn). Có giá trị -> T1/T3/T5 gợi ý dùng đúng số này.
+    manual_hours: {
+      type: Number,
+      default: null,
+    },
     ot_hours: {
       type: Number,
       default: 0,

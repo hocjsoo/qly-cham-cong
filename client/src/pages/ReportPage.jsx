@@ -148,6 +148,7 @@ export default function ReportPage() {
   // Edit Cell Modal State
   const [selectedCell, setSelectedCell] = useState(null);
   const [cellSymbol, setCellSymbol] = useState('x');
+  const [cellWorkedHours, setCellWorkedHours] = useState('');
   const [cellOtHours, setCellOtHours] = useState(0);
   const [cellReason, setCellReason] = useState('');
   const [submittingCell, setSubmittingCell] = useState(false);
@@ -656,7 +657,16 @@ export default function ReportPage() {
     const VALID_SYMBOLS = ['', 'x', '0,75x', '0,5x', '1,5x', '1,75x', '2x', '3x', 'CT1', 'CT2', 'WFH', 'P', 'O', 'KL', 'L', 'K'];
     // Công trừ theo phút thiếu (yêu cầu khách 20/10/2026): chấp nhận mọi ký hiệu số như 0,875x
     const isDynamicProRataSymbol = /^0[.,]\d+x$/.test(cellSymbol);
-    if (!VALID_SYMBOLS.includes(cellSymbol) && !isDynamicProRataSymbol) {
+    const hoursText = String(cellWorkedHours ?? '').trim();
+    let workedHours = null;
+    if (hoursText !== '') {
+      workedHours = Number(hoursText);
+      if (!Number.isFinite(workedHours) || workedHours <= 0 || workedHours > 8
+        || Math.abs(workedHours * 100 - Math.round(workedHours * 100)) > 1e-6) {
+        toast.error('Số giờ làm phải từ 0,01 đến 8 và tối đa 2 chữ số thập phân');
+        return;
+      }
+    } else if (!VALID_SYMBOLS.includes(cellSymbol) && !isDynamicProRataSymbol) {
       toast.error('Vui lòng chọn Ký hiệu công hợp lệ');
       return;
     }
@@ -667,13 +677,17 @@ export default function ReportPage() {
       await api.post('/timesheet-lock/override-cell', {
         user_id: selectedCell.user_id,
         date: selectedCell.dateStr,
-        new_symbol: cellSymbol,
+        new_symbol: workedHours !== null ? '' : cellSymbol,
+        ...(workedHours !== null ? { worked_hours: workedHours } : {}),
         ot_hours: parsedOt,
         reason: effectiveReason,
       });
-      toast.success(`Đã điều chỉnh ngày ${selectedCell.dateStr} thành [${cellSymbol}]${parsedOt > 0 ? ` (+${parsedOt}h OT)` : ''} & lưu lịch sử! ✅`);
+      toast.success(workedHours !== null
+        ? `Đã lưu ${workedHours}h ngày ${selectedCell.dateStr}${parsedOt > 0 ? ` (+${parsedOt}h OT)` : ''} & lưu lịch sử! ✅`
+        : `Đã điều chỉnh ngày ${selectedCell.dateStr} thành [${cellSymbol}]${parsedOt > 0 ? ` (+${parsedOt}h OT)` : ''} & lưu lịch sử! ✅`);
       closeCellModal();
       setCellReason('');
+      setCellWorkedHours('');
       setCellOtHours(0);
       loadTab();
     } catch (err) {
@@ -1310,6 +1324,7 @@ export default function ReportPage() {
                                           is_locked: r.is_locked,
                                         });
                                         setCellSymbol(daySymbol || (headerDay?.isHoliday ? 'L' : ''));
+                                        setCellWorkedHours('');
                                         setCellOtHours(Math.round(((dayData.ot_hours || dayData.ot_hours_proposed || 0)) * 2) / 2);
                                         setCellReason('');
                                       }}
@@ -1489,6 +1504,7 @@ export default function ReportPage() {
                                             is_locked: r.is_locked
                                           });
                                           setCellSymbol(daySymbol || (hdObj?.isHoliday ? 'L' : ''));
+                                          setCellWorkedHours('');
                                           setCellOtHours(Math.round(((d.ot_hours || d.ot_hours_proposed || 0)) * 2) / 2);
                                           setCellReason('');
                                         };
@@ -1841,6 +1857,7 @@ export default function ReportPage() {
                                     is_locked: r.is_locked
                                   });
                                   setCellSymbol(daySymbol || (isHol ? 'L' : ''));
+                                  setCellWorkedHours('');
                                   setCellOtHours(Math.round(((d.ot_hours || d.ot_hours_proposed || 0)) * 2) / 2);
                                   setCellReason('');
                                 };
@@ -2287,9 +2304,9 @@ export default function ReportPage() {
                   <Edit2 size={13} color="var(--primary)" /> Điều Chỉnh Ký Hiệu & Giờ OT (Chỉ Admin)
                 </div>
 
-                <div style={{ display: 'grid', gridTemplateColumns: '1.2fr 1fr', gap: '8px', marginBottom: '8px' }}>
+                <div style={{ display: 'grid', gridTemplateColumns: '1.1fr 1fr 1fr', gap: '8px', marginBottom: '8px' }}>
                   <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontSize: '11px' }}>Ký hiệu công mới *</label>
+                    <label className="form-label" style={{ fontSize: '11px' }}>Ký hiệu công (bỏ qua nếu nhập giờ)</label>
                     <select className="form-select" value={cellSymbol} onChange={e => setCellSymbol(e.target.value)} style={{ fontSize: '12.5px' }}>
                       <option value="">-- Để trống (Chủ nhật / Chỉ tính OT / Không công) --</option>
                       <option value="x">x : Đủ 1 công (1.0)</option>
@@ -2308,6 +2325,21 @@ export default function ReportPage() {
                       <option value="L">L : Nghỉ Lễ công ty</option>
                       <option value="K">K : Khác</option>
                     </select>
+                  </div>
+
+                  <div className="form-group" style={{ marginBottom: 0 }}>
+                    <label className="form-label" style={{ fontSize: '11px' }}>Số giờ làm thực tế (0–8h)</label>
+                    <input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      max="8"
+                      className="form-input"
+                      value={cellWorkedHours}
+                      onChange={e => setCellWorkedHours(e.target.value)}
+                      placeholder="VD: 7.5"
+                      style={{ fontSize: '12.5px', padding: '6px 8px' }}
+                    />
                   </div>
 
                   <div className="form-group" style={{ marginBottom: 0 }}>

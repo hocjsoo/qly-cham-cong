@@ -32,6 +32,9 @@ const isQuarterStep = (value) => {
 const isValidHour = (field, value) => {
   const parsed = Number(value);
   if (!Number.isFinite(parsed) || parsed < 0 || parsed > HOUR_LIMITS[field]) return false;
+  // T1 (giờ làm tiêu chuẩn) cho phép tối đa 2 chữ số thập phân khi Admin nhập giờ thực tế;
+  // T2–T5 (OT/lễ/đêm theo Quy chế) vẫn giữ bước 0,25h.
+  if (field === 't1') return Math.abs(parsed * 100 - Math.round(parsed * 100)) < 1e-6;
   return isQuarterStep(parsed);
 };
 
@@ -50,7 +53,9 @@ const validateEntryPayload = (payload) => {
   for (const field of Object.keys(HOUR_LIMITS)) {
     if (payload[field] === undefined || payload[field] === null) continue;
     if (!isValidHour(field, payload[field])) {
-      return `Giờ ${field.toUpperCase()} không hợp lệ (từ 0 đến ${HOUR_LIMITS[field]}, bước 0,25).`;
+      return field === 't1'
+        ? `Giờ T1 không hợp lệ (từ 0 đến ${HOUR_LIMITS.t1}, tối đa 2 chữ số thập phân).`
+        : `Giờ ${field.toUpperCase()} không hợp lệ (từ 0 đến ${HOUR_LIMITS[field]}, bước 0,25).`;
     }
   }
   if (payload.wfh_credit !== undefined && payload.wfh_credit !== null

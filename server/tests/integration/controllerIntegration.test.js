@@ -837,6 +837,40 @@ async function runControllerIntegrationTests(assert) {
       'TC-HTTP-18.7: POST /api/timesheet-lock/override-cell từ chối new_symbol=null với 400 Bad Request'
     );
 
+    // TC-HTTP-18.7b: Admin nhập số giờ làm thực tế 7.5h cho ngày không chấm công
+    const resManualHours = await request(app)
+      .post('/api/timesheet-lock/override-cell')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({
+        user_id: mockEmpUser._id,
+        date: '2026-08-25',
+        worked_hours: 7.5,
+        reason: 'Làm ngoài công trường không chấm công',
+      });
+    assert(
+      resManualHours.status === 200 &&
+        resManualHours.body.attendance.total_hours === 7.5 &&
+        resManualHours.body.attendance.work_units === 0.9375 &&
+        resManualHours.body.attendance.manual_hours === 7.5 &&
+        resManualHours.body.attendance.status === 'present' &&
+        String(resManualHours.body.audit_log?.new_symbol || '').includes('Nhập 7.5h'),
+      'TC-HTTP-18.7b: Admin nhập 7,5h cho ngày không chấm công lưu total_hours=7.5, work_units=0.9375, manual_hours=7.5 + audit'
+    );
+
+    const resManualHoursTooMuch = await request(app)
+      .post('/api/timesheet-lock/override-cell')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ user_id: mockEmpUser._id, date: '2026-08-25', worked_hours: 9, reason: 'Vượt 8h' });
+    assert(resManualHoursTooMuch.status === 400,
+      'TC-HTTP-18.7c: Số giờ làm > 8h bị từ chối 400');
+
+    const resManualHoursBadPrecision = await request(app)
+      .post('/api/timesheet-lock/override-cell')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ user_id: mockEmpUser._id, date: '2026-08-25', worked_hours: 7.355, reason: 'Quá 2 số lẻ' });
+    assert(resManualHoursBadPrecision.status === 400,
+      'TC-HTTP-18.7d: Số giờ làm quá 2 chữ số thập phân bị từ chối 400');
+
     // TC-HTTP-18.8: Override bản ghi nghi vấn pending_review về rỗng (0 công) -> Giải quyết cảnh báo sang 'rejected', lưu reviewer note và snapshot forensic trong AuditLog
     const keyExisting = `${mockEmpUser._id.toString()}_2026-08-19`;
     const existingAttendanceDoc = new Attendance({
