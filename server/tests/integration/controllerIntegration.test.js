@@ -2417,6 +2417,11 @@ async function runControllerIntegrationTests(assert) {
     );
 
     assert(
+      resMatrix.body.staff_rows[0].total_worked_hours === 8,
+      'TC-HTTP-24.1b: Bảng tổng hợp có trường total_worked_hours = tổng giờ làm thực tế (8h cho ngày present)'
+    );
+
+    assert(
       attSelectUsed === '-selfie_url',
       'TC-HTTP-24.2: Truy vấn Attendance.find sử dụng projection loại trừ selfie_url (-selfie_url) giúp payload siêu nhẹ'
     );

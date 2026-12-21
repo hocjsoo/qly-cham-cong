@@ -192,6 +192,7 @@ const getFullMatrix = async (req, res) => {
       let compensatory_leave = 0;
       let other_leave = 0;
       let total_ot_hours = 0;
+      let total_worked_hours = 0;
       let late_count = 0;
       let total_late_minutes = 0;
       let early_count = 0;
@@ -243,6 +244,12 @@ const getFullMatrix = async (req, res) => {
         // Source of Truth: Dữ liệu chấm công hiện tại trong Attendance (bao gồm cả khi Admin đã sửa hoặc đơn từ mới duyệt)
         if (att) {
           symbol = resolveTimesheetSymbol(att, hd.isHoliday);
+
+          // Tổng giờ làm thực tế: cộng total_hours (đã trừ nghỉ trưa; ngày Admin nhập tay = số giờ đã nhập)
+          // chỉ cho ngày đi làm (status present) — không tính phép/lễ/ot-only.
+          if (att.status === 'present') {
+            total_worked_hours += Number(att.total_hours) || 0;
+          }
 
           if (symbol === 'CT2') ct_foreign += 1;
           else if (symbol === 'CT1') ct_domestic += 1;
@@ -331,6 +338,7 @@ const getFullMatrix = async (req, res) => {
         compensatory_leave: parseFloat(compensatory_leave.toFixed(2)),
         other_leave: parseFloat(other_leave.toFixed(2)),
         total_ot_hours: parseFloat(total_ot_hours.toFixed(1)),
+        total_worked_hours: parseFloat(total_worked_hours.toFixed(2)),
         late_count: late_count,
         total_late_minutes: total_late_minutes,
         early_count: early_count,

@@ -54,11 +54,14 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       otherLeave: 0,
     };
     const daySymbols = {};
+    let workedHours = 0;
 
     for (let day = 1; day <= daysInMonth; day++) {
       const columnKey = String(day).padStart(2, '0');
-      const symbol = getTimesheetSymbol(attendanceByDate.get(`${monthStr}-${columnKey}`));
+      const rec = attendanceByDate.get(`${monthStr}-${columnKey}`);
+      const symbol = getTimesheetSymbol(rec);
       daySymbols[columnKey] = symbol;
+      if (rec && rec.status === 'present') workedHours += Number(rec.total_hours) || 0;
 
       if (symbol === 'CT2') totals.foreign += 1;
       else if (symbol === 'CT1') totals.domestic += 1;
@@ -98,6 +101,7 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       'Muộn (lượt)': records.filter(record => record.is_late).length,
       'Sớm (lượt)': records.filter(record => record.is_early_leave).length,
       'Tổng giờ OT': Number(records.reduce((sum, record) => sum + (record.ot_status === 'pending_approval' ? 0 : (record.ot_hours || 0)), 0).toFixed(1)),
+      'Tổng giờ thực tế': Number(workedHours.toFixed(2)),
       ...daySymbols,
     };
   });
@@ -111,7 +115,7 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
     'NLV tại VP', 'CT Trong nước', 'CT Nước ngoài', 'Work from home',
     'Nghỉ phép', 'Nghỉ ốm', 'Nghỉ không lương',
     'Nghỉ riêng (VR)', 'Thai sản (TS)', 'Đổi ca/Nghỉ bù (NB)', 'Khác',
-    'Muộn (lượt)', 'Sớm (lượt)', 'Tổng giờ OT',
+    'Muộn (lượt)', 'Sớm (lượt)', 'Tổng giờ OT', 'Tổng giờ thực tế',
   ];
   numericKeys.forEach(key => {
     totalRow[key] = Number(rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0).toFixed(2));

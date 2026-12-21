@@ -1737,6 +1737,7 @@ export default function ReportPage() {
                               <th title="Đổi ca/Nghỉ bù">NB</th>
                               <th title="Nghỉ khác">K</th>
                               <th className="timesheet-eval-col-ot" title="Tổng số giờ tăng ca OT" style={{ borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.12)", color: "#6366f1", fontWeight: 800 }}>OT</th>
+                              <th title="Tổng giờ làm thực tế (đã trừ nghỉ trưa; ngày Admin nhập tay tính theo giờ đã nhập)">Tổng giờ</th>
                             </>}
 
                             {/* Day and weekday in one compact header, matching preview */}
@@ -1814,6 +1815,7 @@ export default function ReportPage() {
                                     </span>
                                   ) : <span style={{ opacity: 0.18 }}>—</span>}
                                 </td>
+                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.total_worked_hours, '#0ea5e9')}</td>
                               </>}
 
                               {/* Day Cell Symbols */}
@@ -1974,6 +1976,7 @@ export default function ReportPage() {
                               <td style={{ padding: "4px 3px", borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.09)", color: "#6366f1", fontWeight: 800 }}>
                                 {renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.total_ot_hours || 0), 0), "#6366f1")}
                               </td>
+                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.total_worked_hours || 0), 0), '#0ea5e9')}</td>
                             </>}
                             {showDayColumns && matrixData.header_days.map(hd => (
                               <td key={hd.day} className="timesheet-day-cell" style={{ padding: '6px 7px', minWidth: '42px', width: '42px', fontSize: '9px', color: 'var(--text-muted)', opacity: 0.2 }}>{hd.isSunday || hd.weekday === 'CN' ? '' : '—'}</td>
