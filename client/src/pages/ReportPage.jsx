@@ -1372,6 +1372,9 @@ export default function ReportPage() {
                                 <div>
                                   <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>OT</div><div style={{ fontWeight: 800, fontSize: '12px', marginTop: '2px' }}>{r.total_ot_hours || 0}h</div>
                                 </div>
+                                <div>
+                                  <div style={{ color: 'var(--text-muted)', fontSize: '10px' }}>Tổng giờ</div><div style={{ fontWeight: 800, fontSize: '12px', marginTop: '2px' }}>{r.total_worked_hours || 0}h</div>
+                                </div>
                               </div>
 
                               {/* Expandable Daily Details Grid */}

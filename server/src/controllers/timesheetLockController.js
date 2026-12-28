@@ -252,8 +252,9 @@ const getFullMatrix = async (req, res) => {
           symbol = resolveTimesheetSymbol(att, hd.isHoliday);
 
           // Tổng giờ làm thực tế: cộng total_hours (đã trừ nghỉ trưa; ngày Admin nhập tay = số giờ đã nhập)
-          // chỉ cho ngày đi làm (status present) — không tính phép/lễ/ot-only.
-          if (att.status === 'present') {
+          // chỉ cho ngày đi làm (status present/late) — không tính phép/lễ/ot-only.
+          // Bản ghi OT-only (work_units=0, total_hours = số giờ OT duyệt) không tính vào công làm việc.
+          if ((att.status === 'present' || att.status === 'late') && att.work_units > 0) {
             total_worked_hours += Number(att.total_hours) || 0;
           }
 

@@ -67,14 +67,15 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       const rec = attendanceByDate.get(`${monthStr}-${columnKey}`);
       const symbol = getTimesheetSymbol(rec);
       daySymbols[columnKey] = symbol;
-      if (rec && rec.status === 'present') workedHours += Number(rec.total_hours) || 0;
+      if (rec && (rec.status === 'present' || rec.status === 'late') && rec.work_units > 0)
+        workedHours += Number(rec.total_hours) || 0;
       if (rec) {
         const dayOfWeek = new Date(year, month - 1, day).getDay();
         const manualHoursRaw = Number(rec.manual_hours);
         const manualHours = Number.isFinite(manualHoursRaw) && manualHoursRaw > 0 ? manualHoursRaw : null;
         const dayWorkedHours = manualHours !== null
           ? manualHours
-          : ((rec.status === 'present' || rec.check_in_time || rec.check_out_time)
+          : ((rec.status === 'present' || rec.status === 'late') && rec.work_units > 0
             ? (Number(rec.total_hours) || 0)
             : 0);
         const isHolidayWorked = ['1,5x', '1,75x', '2x', '3x'].includes(symbol);
