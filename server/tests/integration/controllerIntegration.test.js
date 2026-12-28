@@ -857,12 +857,24 @@ async function runControllerIntegrationTests(assert) {
       'TC-HTTP-18.7b: Admin nhập 7,5h cho ngày không chấm công lưu total_hours=7.5, work_units=0.9375, manual_hours=7.5 + audit'
     );
 
+    const resManualHoursOver8 = await request(app)
+      .post('/api/timesheet-lock/override-cell')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ user_id: mockEmpUser._id, date: '2026-08-25', worked_hours: 10, reason: 'Làm hơn 8h' });
+    assert(
+      resManualHoursOver8.status === 200 &&
+        resManualHoursOver8.body.attendance.total_hours === 10 &&
+        resManualHoursOver8.body.attendance.work_units === 1.25 &&
+        resManualHoursOver8.body.attendance.manual_hours === 10,
+      'TC-HTTP-18.7c: Admin nhập 10h (>8h) được chấp nhận, total_hours=10, work_units=1.25, manual_hours=10'
+    );
+
     const resManualHoursTooMuch = await request(app)
       .post('/api/timesheet-lock/override-cell')
       .set('Authorization', `Bearer ${adminToken}`)
-      .send({ user_id: mockEmpUser._id, date: '2026-08-25', worked_hours: 9, reason: 'Vượt 8h' });
+      .send({ user_id: mockEmpUser._id, date: '2026-08-25', worked_hours: 25, reason: 'Vượt 24h' });
     assert(resManualHoursTooMuch.status === 400,
-      'TC-HTTP-18.7c: Số giờ làm > 8h bị từ chối 400');
+      'TC-HTTP-18.7c2: Số giờ làm > 24h bị từ chối 400');
 
     const resManualHoursBadPrecision = await request(app)
       .post('/api/timesheet-lock/override-cell')
@@ -2419,6 +2431,12 @@ async function runControllerIntegrationTests(assert) {
     assert(
       resMatrix.body.staff_rows[0].total_worked_hours === 8,
       'TC-HTTP-24.1b: Bảng tổng hợp có trường total_worked_hours = tổng giờ làm thực tế (8h cho ngày present)'
+    );
+
+    assert(
+      ['ot_weekday_hours', 'sunday_hours', 'holiday_hours', 'night_hours']
+        .every(field => typeof resMatrix.body.staff_rows[0][field] === 'number'),
+      'TC-HTTP-24.1c: Bảng tổng hợp có đủ tổng giờ OT ngày thường/CN/lễ/ban đêm dạng số'
     );
 
     assert(

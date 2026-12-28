@@ -265,11 +265,11 @@ async function runTimesheetLockGuardTests(assert) {
     if (sheet) {
       sheet.eachRow(row => { if (String(row.getCell(2).value) === EMP.full_name) empRow = row; });
     }
-    // Cột: 2=NHÂN SỰ, 4=NLV tại VP, ngày 01 bắt đầu cột 15 -> 03=cột 17, 04=cột 18
+    // Cột: 2=NHÂN SỰ, 4=NLV tại VP, ngày 01 bắt đầu cột 20 -> 03=cột 22, 04=cột 23
     assert(exported.status === 200 && Boolean(empRow)
-      && empRow.getCell(17).value === 'x'
+      && empRow.getCell(22).value === 'x'
       && Number(empRow.getCell(4).value) === 1
-      && empRow.getCell(18).value !== 'x',
+      && empRow.getCell(23).value !== 'x',
     'TC-SE2-04: Export Excel — ca rejected 04/12 không thành ngày công (03=x, NLV=1, 04 trống)');
   } finally {
     lockStore.length = 0;

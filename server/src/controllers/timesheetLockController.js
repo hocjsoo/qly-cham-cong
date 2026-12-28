@@ -45,6 +45,7 @@ const {
   resolveLegacyNotesSymbol,
   resolveTimesheetSymbol,
 } = require('../utils/timesheetSymbol');
+const payrollHours = require('../utils/payrollHours');
 
 // Helper kiểm tra topology MongoDB:
 // - ReplicaSet / Sharded / Production / Unknown: Bắt buộc ACID transaction (fail-closed nếu startSession lỗi)
@@ -135,6 +136,7 @@ const getFullMatrix = async (req, res) => {
     const workEndTime = settings?.work_end_time || '18:30';
     const [endH, endM] = workEndTime.split(':').map(Number);
     const endMinutesLimit = endH * 60 + endM;
+    const payrollWindows = payrollHours.resolveWindows(settings);
 
     const globalLock = lockRecords.find(l => l.user_id === null && l.is_locked);
     const userLockMap = {};
@@ -193,6 +195,10 @@ const getFullMatrix = async (req, res) => {
       let other_leave = 0;
       let total_ot_hours = 0;
       let total_worked_hours = 0;
+      let ot_weekday_hours = 0;
+      let sunday_hours = 0;
+      let holiday_hours = 0;
+      let night_hours = 0;
       let late_count = 0;
       let total_late_minutes = 0;
       let early_count = 0;
@@ -250,6 +256,32 @@ const getFullMatrix = async (req, res) => {
           if (att.status === 'present') {
             total_worked_hours += Number(att.total_hours) || 0;
           }
+
+          // Tổng giờ theo loại ngày (CN / lễ / ngày thường) và giờ ban đêm
+          const isSundayDay = hd.isSunday || hd.weekday === 'CN';
+          const manualHoursValue = Number(att.manual_hours);
+          const hasManualHours = Number.isFinite(manualHoursValue) && manualHoursValue > 0;
+          const dayWorkedHours = hasManualHours
+            ? manualHoursValue
+            : ((att.status === 'present' || att.check_in_time || att.check_out_time)
+              ? (Number(att.total_hours) || 0)
+              : 0);
+          if (hd.isHoliday) {
+            holiday_hours += dayWorkedHours;
+          } else if (isSundayDay) {
+            sunday_hours += dayWorkedHours;
+          } else if (att.ot_hours > 0 && att.ot_status !== 'pending_approval') {
+            ot_weekday_hours += Number(att.ot_hours) || 0;
+          }
+          const daySuggest = payrollHours.suggestDayHours({
+            symbol,
+            att,
+            date: hd.dateStr,
+            weekday: new Date(hd.dateStr).getDay(),
+            isHoliday: hd.isHoliday,
+            windows: payrollWindows,
+          });
+          night_hours += Number(daySuggest?.t4) || 0;
 
           if (symbol === 'CT2') ct_foreign += 1;
           else if (symbol === 'CT1') ct_domestic += 1;
@@ -339,6 +371,10 @@ const getFullMatrix = async (req, res) => {
         other_leave: parseFloat(other_leave.toFixed(2)),
         total_ot_hours: parseFloat(total_ot_hours.toFixed(1)),
         total_worked_hours: parseFloat(total_worked_hours.toFixed(2)),
+        ot_weekday_hours: parseFloat(ot_weekday_hours.toFixed(2)),
+        sunday_hours: parseFloat(sunday_hours.toFixed(2)),
+        holiday_hours: parseFloat(holiday_hours.toFixed(2)),
+        night_hours: parseFloat(night_hours.toFixed(2)),
         late_count: late_count,
         total_late_minutes: total_late_minutes,
         early_count: early_count,
@@ -467,15 +503,15 @@ const overrideCell = async (req, res) => {
     return res.status(400).json({ error: 'Ký hiệu công và Lý do chỉnh sửa là bắt buộc.' });
   }
 
-  // Admin nhập số giờ làm thực tế (0–8h, tối đa 2 chữ số thập phân) thay cho ký hiệu làm tròn
+  // Admin nhập số giờ làm thực tế (0,01–24h, tối đa 2 chữ số thập phân) thay cho ký hiệu làm tròn
   const hasWorkedHours = worked_hours !== undefined && worked_hours !== null && worked_hours !== '';
   let manualHours = null;
   if (hasWorkedHours) {
     manualHours = Number(worked_hours);
-    if (!Number.isFinite(manualHours) || manualHours <= 0 || manualHours > 8
+    if (!Number.isFinite(manualHours) || manualHours <= 0 || manualHours > 24
       || Math.abs(manualHours * 100 - Math.round(manualHours * 100)) > 1e-6) {
       return res.status(400).json({
-        error: 'Số giờ làm không hợp lệ: phải từ 0,01 đến 8 giờ và tối đa 2 chữ số thập phân (ví dụ 7.5).'
+        error: 'Số giờ làm không hợp lệ: phải từ 0,01 đến 24 giờ và tối đa 2 chữ số thập phân (ví dụ 7.5).'
       });
     }
   }
@@ -771,7 +807,7 @@ const overrideCell = async (req, res) => {
       status: 'present',
       notes: `Công trừ theo phút thiếu (${rawSymbol})`,
     } : null;
-    // Admin nhập giờ làm thực tế (0–8h): total_hours = đúng số giờ, work_units = giờ/8,
+    // Admin nhập giờ làm thực tế (0,01–24h): total_hours = đúng số giờ, work_units = giờ/8,
     // manual_hours được ưu tiên khi gợi ý T1 ở bảng chốt công.
     const manualConfig = hasWorkedHours ? {
       total_hours: Math.round(manualHours * 100) / 100,

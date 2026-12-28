@@ -661,9 +661,9 @@ export default function ReportPage() {
     let workedHours = null;
     if (hoursText !== '') {
       workedHours = Number(hoursText);
-      if (!Number.isFinite(workedHours) || workedHours <= 0 || workedHours > 8
+      if (!Number.isFinite(workedHours) || workedHours <= 0 || workedHours > 24
         || Math.abs(workedHours * 100 - Math.round(workedHours * 100)) > 1e-6) {
-        toast.error('Số giờ làm phải từ 0,01 đến 8 và tối đa 2 chữ số thập phân');
+        toast.error('Số giờ làm phải từ 0,01 đến 24 và tối đa 2 chữ số thập phân');
         return;
       }
     } else if (!VALID_SYMBOLS.includes(cellSymbol) && !isDynamicProRataSymbol) {
@@ -1080,6 +1080,18 @@ export default function ReportPage() {
                     borderRadius: '6px', background: `${color}1e`, fontSize: '11px', display: 'inline-block'
                   }}>
                     {val.toFixed(2)}
+                  </span>
+                );
+              };
+              const renderHoursVal = (val, color) => {
+                const n = Number(val);
+                if (!n) return <span style={{ opacity: 0.18 }}>—</span>;
+                return (
+                  <span style={{
+                    fontWeight: 800, color, padding: '2px 6px',
+                    borderRadius: '5px', background: `${color}1e`, fontSize: '11px', display: 'inline-block'
+                  }}>
+                    {n.toFixed(2)}h
                   </span>
                 );
               };
@@ -1737,6 +1749,10 @@ export default function ReportPage() {
                               <th title="Đổi ca/Nghỉ bù">NB</th>
                               <th title="Nghỉ khác">K</th>
                               <th className="timesheet-eval-col-ot" title="Tổng số giờ tăng ca OT" style={{ borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.12)", color: "#6366f1", fontWeight: 800 }}>OT</th>
+                              <th title="Tổng giờ OT ngày thường">OT ngày thường</th>
+                              <th title="Giờ làm Chủ Nhật">Làm CN</th>
+                              <th title="Giờ làm ban đêm">LV ban đêm</th>
+                              <th title="Giờ làm ngày lễ">Làm ngày lễ</th>
                               <th title="Tổng giờ làm thực tế (đã trừ nghỉ trưa; ngày Admin nhập tay tính theo giờ đã nhập)">Tổng giờ</th>
                             </>}
 
@@ -1815,6 +1831,10 @@ export default function ReportPage() {
                                     </span>
                                   ) : <span style={{ opacity: 0.18 }}>—</span>}
                                 </td>
+                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.ot_weekday_hours, '#6366f1')}</td>
+                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.sunday_hours, '#ef4444')}</td>
+                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.night_hours, '#0ea5e9')}</td>
+                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.holiday_hours, '#db2777')}</td>
                                 <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.total_worked_hours, '#0ea5e9')}</td>
                               </>}
 
@@ -1976,6 +1996,10 @@ export default function ReportPage() {
                               <td style={{ padding: "4px 3px", borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.09)", color: "#6366f1", fontWeight: 800 }}>
                                 {renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.total_ot_hours || 0), 0), "#6366f1")}
                               </td>
+                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.ot_weekday_hours) || 0), 0), '#6366f1')}</td>
+                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.sunday_hours) || 0), 0), '#ef4444')}</td>
+                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.night_hours) || 0), 0), '#0ea5e9')}</td>
+                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.holiday_hours) || 0), 0), '#db2777')}</td>
                               <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.total_worked_hours || 0), 0), '#0ea5e9')}</td>
                             </>}
                             {showDayColumns && matrixData.header_days.map(hd => (
@@ -2331,16 +2355,16 @@ export default function ReportPage() {
                   </div>
 
                   <div className="form-group" style={{ marginBottom: 0 }}>
-                    <label className="form-label" style={{ fontSize: '11px' }}>Số giờ làm thực tế (0–8h)</label>
+                    <label className="form-label" style={{ fontSize: '11px' }}>Số giờ làm thực tế (tối đa 24h)</label>
                     <input
                       type="number"
                       step="0.01"
                       min="0"
-                      max="8"
+                      max="24"
                       className="form-input"
                       value={cellWorkedHours}
                       onChange={e => setCellWorkedHours(e.target.value)}
-                      placeholder="VD: 7.5"
+                      placeholder="VD: 7.5 hoặc 10"
                       style={{ fontSize: '12.5px', padding: '6px 8px' }}
                     />
                   </div>

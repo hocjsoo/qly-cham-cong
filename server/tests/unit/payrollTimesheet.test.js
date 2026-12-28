@@ -168,6 +168,19 @@ function runPayrollTimesheetTests(assert) {
     'TC-PT-26c: Ngày Admin nhập tay 7,5h (không chấm công) → T1 gợi ý đúng 7,5h, không làm tròn 0,25');
   assert(resolveStructuredTimesheetSymbol({ status: 'present', work_units: 0.9375, manual_hours: 7.5, total_hours: 7.5 }) === '0,9375x',
     'TC-PT-26d: Ký hiệu ngày nhập giờ đi theo công số (0,9375x → Bảng công hiển thị 7.5h)');
+  const manual10Att = { manual_hours: 10, total_hours: 10, work_units: 1.25, status: 'present' };
+  const manualSunday = rawSuggest('x', manual10Att, CN, 0);
+  const manualHoliday = rawSuggest('x', manual10Att, HOL, 6, true);
+  const manualWeekday = rawSuggest('x', manual10Att, T3, 4);
+  assert(manualSunday.t3 === 10 && manualSunday.t4 === 0 && manualSunday.kind === 'sunday_worked'
+    && manualHoliday.t5 === 10 && manualHoliday.kind === 'holiday_worked'
+    && manualWeekday.t1 === 8,
+    'TC-PT-26e: Admin nhập 10h — CN T3=10 (T4=0), lễ T5=10, ngày thường T1 chặn 8h');
+  assert(
+    resolveStructuredTimesheetSymbol({ status: 'present', work_units: 1.25, manual_hours: 10, total_hours: 10 }) === 'x'
+      && resolveStructuredTimesheetSymbol({ status: 'present', work_units: 2, manual_hours: 16, total_hours: 16 }) === 'x',
+    'TC-PT-26f: manual_hours>0 và work_units>=1 → ký hiệu x (hiển thị tổng giờ)'
+  );
   const picked = controller.pickEntryPayload({
     user_id: 'u1', date: T3, t1: 8, t2: 1, t3: 0, t4: 0, t5: 0, wfh_credit: 0.5, note: 'ok',
     is_locked: false, updated_by_name: 'hacker', role: 'employee',

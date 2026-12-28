@@ -188,7 +188,7 @@ const suggestDayHours = ({ symbol, att, date, weekday, isHoliday = false, window
   // Admin nhập số giờ làm thực tế (không chấm công): dùng đúng số giờ, không làm tròn 0,25
   const manualHoursRaw = att ? Number(att.manual_hours) : NaN;
   const manualHours = Number.isFinite(manualHoursRaw) && manualHoursRaw > 0
-    ? Math.min(8, Math.round(manualHoursRaw * 100) / 100)
+    ? Math.round(manualHoursRaw * 100) / 100
     : null;
   if (manualHours !== null) {
     const idx = flags.indexOf('NO_DATA');
@@ -207,19 +207,29 @@ const suggestDayHours = ({ symbol, att, date, weekday, isHoliday = false, window
     return { ...base, kind: dayKind, flags };
   }
 
-  // 3) Ngày lễ không đi làm → hưởng 1 công (chỉ tính T2–T7, CN không thuộc ngày công chuẩn)
+  // 3) Ngày lễ: Admin nhập tay -> T5 = đúng số giờ (không chặn 8h), kể cả không chấm công
+  if (isHoliday && manualHours !== null) {
+    return { ...base, t5: manualHours, kind: 'holiday_worked', flags };
+  }
+
+  // 4) Ngày lễ không đi làm → hưởng 1 công (chỉ tính T2–T7, CN không thuộc ngày công chuẩn)
   if (isHoliday && !hasWork) {
     return { ...base, kind: 'holiday_off', flags };
   }
 
-  // 4) Ngày lễ có đi làm → T5 = giờ thực tế trong [work_start, 22:00] trừ nghỉ trưa và giờ đêm
+  // 5) Ngày lễ có đi làm → T5 = giờ thực tế trong [work_start, 22:00] trừ nghỉ trưa và giờ đêm
   if (isHoliday && hasWork) {
     const dayMinutes = overlapMinutes(interval, morningStart, nightToday[0])
       - overlapMinutes(interval, lunchStart, lunchEnd);
     return { ...base, t5: toHours(Math.max(0, dayMinutes)), kind: 'holiday_worked', flags };
   }
 
-  // 5) Chủ Nhật có đi làm → T3 (hệ số 200%) + T4 giờ đêm
+  // 6) Chủ Nhật: Admin nhập tay -> T3 = đúng số giờ, T4 = 0
+  if (weekday === 0 && manualHours !== null) {
+    return { ...base, t3: manualHours, t4: 0, kind: 'sunday_worked', flags };
+  }
+
+  // 7) Chủ Nhật có đi làm → T3 (hệ số 200%) + T4 giờ đêm
   if (weekday === 0) {
     const dayMinutes = overlapMinutes(interval, morningStart, nightToday[0])
       - overlapMinutes(interval, lunchStart, lunchEnd);
@@ -232,10 +242,10 @@ const suggestDayHours = ({ symbol, att, date, weekday, isHoliday = false, window
     };
   }
 
-  // 6) Ngày làm việc thường (T2–T7)
+  // 8) Ngày làm việc thường (T2–T7)
   let t1 = 0;
   if (manualHours !== null) {
-    t1 = manualHours;
+    t1 = Math.min(8, manualHours);
   } else if (hasIn && hasOut) {
     const standardMinutes = overlapMinutes(interval, morningStart, lunchStart)
       + overlapMinutes(interval, lunchEnd, workEnd);

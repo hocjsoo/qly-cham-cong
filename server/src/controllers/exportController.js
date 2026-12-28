@@ -12,6 +12,7 @@ const {
   combineUserFilters,
 } = require('../utils/roleScope');
 const { resolveTimesheetSymbol } = require('../utils/timesheetSymbol');
+const payrollHours = require('../utils/payrollHours');
 
 // Ký hiệu dùng resolver duy nhất (timesheetSymbol); Excel không biết ngày lễ
 // nên isHoliday=false — bản ghi trống vẫn trả '' như trước.
@@ -55,6 +56,11 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
     };
     const daySymbols = {};
     let workedHours = 0;
+    let otWeekdayHours = 0;
+    let sundayHours = 0;
+    let holidayHours = 0;
+    let nightHours = 0;
+    const exportWindows = payrollHours.resolveWindows(null);
 
     for (let day = 1; day <= daysInMonth; day++) {
       const columnKey = String(day).padStart(2, '0');
@@ -62,6 +68,35 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       const symbol = getTimesheetSymbol(rec);
       daySymbols[columnKey] = symbol;
       if (rec && rec.status === 'present') workedHours += Number(rec.total_hours) || 0;
+      if (rec) {
+        const dayOfWeek = new Date(year, month - 1, day).getDay();
+        const manualHoursRaw = Number(rec.manual_hours);
+        const manualHours = Number.isFinite(manualHoursRaw) && manualHoursRaw > 0 ? manualHoursRaw : null;
+        const dayWorkedHours = manualHours !== null
+          ? manualHours
+          : ((rec.status === 'present' || rec.check_in_time || rec.check_out_time)
+            ? (Number(rec.total_hours) || 0)
+            : 0);
+        const isHolidayWorked = ['1,5x', '1,75x', '2x', '3x'].includes(symbol);
+        if (isHolidayWorked) {
+          holidayHours += dayWorkedHours;
+        } else if (dayOfWeek === 0) {
+          sundayHours += dayWorkedHours;
+        } else if (rec.ot_hours > 0 && rec.ot_status !== 'pending_approval') {
+          otWeekdayHours += Number(rec.ot_hours) || 0;
+        }
+        if (rec.check_in_time || rec.check_out_time) {
+          const daySuggest = payrollHours.suggestDayHours({
+            symbol,
+            att: rec,
+            date: `${monthStr}-${columnKey}`,
+            weekday: dayOfWeek,
+            isHoliday: false,
+            windows: exportWindows,
+          });
+          nightHours += Number(daySuggest?.t4) || 0;
+        }
+      }
 
       if (symbol === 'CT2') totals.foreign += 1;
       else if (symbol === 'CT1') totals.domestic += 1;
@@ -102,6 +137,10 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
       'Sớm (lượt)': records.filter(record => record.is_early_leave).length,
       'Tổng giờ OT': Number(records.reduce((sum, record) => sum + (record.ot_status === 'pending_approval' ? 0 : (record.ot_hours || 0)), 0).toFixed(1)),
       'Tổng giờ thực tế': Number(workedHours.toFixed(2)),
+      'OT ngày thường': Number(otWeekdayHours.toFixed(2)),
+      'Làm CN': Number(sundayHours.toFixed(2)),
+      'LV ban đêm': Number(nightHours.toFixed(2)),
+      'Làm ngày lễ': Number(holidayHours.toFixed(2)),
       ...daySymbols,
     };
   });
@@ -116,6 +155,7 @@ const createSummaryRows = ({ users, attendances, month, year }) => {
     'Nghỉ phép', 'Nghỉ ốm', 'Nghỉ không lương',
     'Nghỉ riêng (VR)', 'Thai sản (TS)', 'Đổi ca/Nghỉ bù (NB)', 'Khác',
     'Muộn (lượt)', 'Sớm (lượt)', 'Tổng giờ OT', 'Tổng giờ thực tế',
+    'OT ngày thường', 'Làm CN', 'LV ban đêm', 'Làm ngày lễ',
   ];
   numericKeys.forEach(key => {
     totalRow[key] = Number(rows.reduce((sum, row) => sum + (Number(row[key]) || 0), 0).toFixed(2));
@@ -377,6 +417,11 @@ const buildAttendanceWorkbook = ({ users, attendances, month, year, includeSensi
     { header: 'Muộn (lượt)', key: 'Muộn (lượt)', width: 12 },
     { header: 'Sớm (lượt)', key: 'Sớm (lượt)', width: 12 },
     { header: 'Tổng giờ OT', key: 'Tổng giờ OT', width: 13 },
+    { header: 'Tổng giờ thực tế', key: 'Tổng giờ thực tế', width: 13 },
+    { header: 'OT ngày thường', key: 'OT ngày thường', width: 13 },
+    { header: 'Làm CN', key: 'Làm CN', width: 11 },
+    { header: 'LV ban đêm', key: 'LV ban đêm', width: 12 },
+    { header: 'Làm ngày lễ', key: 'Làm ngày lễ', width: 12 },
   ];
   for (let day = 1; day <= daysInMonth; day++) {
     const key = String(day).padStart(2, '0');

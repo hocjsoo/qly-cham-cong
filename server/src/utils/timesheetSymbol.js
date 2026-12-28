@@ -26,6 +26,16 @@ const resolveStructuredTimesheetSymbol = (attendance, isHoliday = false) => {
     ? formatWorkUnitSymbol(workUnits)
     : null;
 
+  // Admin nhập số giờ làm thực tế: biểu diễn dạng công theo giờ (matrix đổi ra 'Xh'
+  // từ total_hours), không để multiplier/check_in_type (CT1/CT2/WFH) che mất số giờ đã nhập.
+  if (attendance.manual_hours !== null && attendance.manual_hours !== undefined
+    && Number(attendance.manual_hours) > 0) {
+    if (Number.isFinite(workUnits) && workUnits >= 1) return 'x';
+    if (Number.isFinite(workUnits) && workUnits > 0 && workUnits < 1) {
+      return `${workUnits.toFixed(4).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',')}x`;
+    }
+  }
+
   if (multiplierSymbol && (attendance.status !== 'holiday' || hasRecordedWork)) return multiplierSymbol;
   if (attendance.status === 'holiday') return 'L';
   if (attendance.status === 'leave') {
@@ -38,15 +48,6 @@ const resolveStructuredTimesheetSymbol = (attendance, isHoliday = false) => {
     return 'P';
   }
   if (attendance.status === 'half_day' || workUnits === 0.5) return '0,5x';
-  // Admin nhập số giờ làm thực tế: biểu diễn dạng công theo giờ (matrix đổi ra 'Xh'
-  // từ total_hours), không để check_in_type (CT1/CT2/WFH) che mất số giờ đã nhập.
-  if (attendance.manual_hours !== null && attendance.manual_hours !== undefined
-    && Number(attendance.manual_hours) > 0) {
-    if (workUnits === 1) return 'x';
-    if (Number.isFinite(workUnits) && workUnits > 0 && workUnits < 1) {
-      return `${workUnits.toFixed(4).replace(/0+$/, '').replace(/\.$/, '').replace('.', ',')}x`;
-    }
-  }
   if (attendance.check_in_type === 'client') return 'CT2';
   if (attendance.check_in_type === 'site') return 'CT1';
   if (attendance.check_in_type === 'wfh') return 'WFH';
