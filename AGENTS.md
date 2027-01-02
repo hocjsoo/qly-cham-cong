@@ -9,7 +9,7 @@ Hệ thống quản lý chấm công thông minh dành cho doanh nghiệp (~30�
 - **Auth**: JWT + bcrypt, role-based (admin / leader / employee)
 - **UI**: Mobile-first PWA, dark/light theme, vanilla CSS design system
 - **Testing**: Zero-Impact Test Suite (in-memory & Supertest) — số suite/test do runner tự báo khi chạy `npm test` trong `server/`, không ghi số cứng.
-- **Tài liệu bổ sung**: quy tắc tính công hiện hành `docs/business/labor-rules.md`; giám sát & giữ ấm Render free tier `docs/ops/monitoring.md`; rollback & xử lý sự cố `docs/ops/runbook-rollback.md`.
+- **Tài liệu bổ sung**: quy tắc tính công hiện hành `docs/business/labor-rules.md`; giám sát & giữ ấm Render free tier `docs/ops/monitoring.md`; rollback & xử lý sự cố `docs/ops/runbook-rollback.md`; trạng thái đợt hiện hành `docs/STATUS.md`.
 
 ---
 
