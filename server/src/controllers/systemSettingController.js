@@ -3,6 +3,7 @@ const mongoose = require('mongoose');
 const SystemSetting = require('../models/SystemSetting');
 const { REQUEST_TYPES } = require('../utils/requestTypes');
 const { logAction } = require('../utils/auditLogger');
+const { invalidateAttendanceSettings } = require('../services/attendanceSettingsCache');
 
 // Chỉ giữ các field hiển thị hợp lệ của một mục quy định đơn từ
 const GUIDELINE_STRING_FIELDS = ['label', 'desc', 'timing', 'requirement', 'impact', 'color', 'bg'];
@@ -154,11 +155,13 @@ const updateSettings = async (req, res) => {
         await session.withTransaction(async () => {
           savedSettings = await applyChanges(session);
         });
+        invalidateAttendanceSettings();
       } finally {
         await session.endSession();
       }
     } else {
       savedSettings = await applyChanges(null);
+      invalidateAttendanceSettings();
     }
     res.json({ message: 'Da luu cau hinh he thong thanh cong!', settings: savedSettings });
   } catch (error) {

@@ -6,6 +6,7 @@ const Department = require('../models/Department');
 const Expense = require('../models/Expense');
 const AdvanceFund = require('../models/AdvanceFund');
 const { escapeRegex, asString } = require('../utils/inputGuards');
+const { monthRange, yearRange } = require('../utils/dateRange');
 const {
   isLeaderRole,
   buildLeaderUserScope,
@@ -516,7 +517,7 @@ const exportAttendanceExcel = async (req, res) => {
     // SE-2: ca rejected/pending_review không thành ngày công trong file xuất
     const rawAttendances = await Attendance.find({
       user_id: { $in: userIds },
-      date: { $regex: `^${escapeRegex(monthStr)}` },
+      date: monthRange(year, month),
       verification_status: { $nin: ['rejected', 'pending_review'] },
     }).sort({ date: 1 });
     const attendances = rawAttendances
@@ -561,10 +562,9 @@ const exportExpensesExcel = async (req, res) => {
 
     if (month && month !== 'all') {
       const targetYear = year || new Date().getFullYear();
-      const monthStr = String(month).padStart(2, '0');
-      filter.date = { $regex: `^${escapeRegex(targetYear)}-${escapeRegex(monthStr)}` };
+      filter.date = monthRange(targetYear, month);
     } else if (year && year !== 'all') {
-      filter.date = { $regex: `^${escapeRegex(year)}-` };
+      filter.date = yearRange(year);
     }
 
     if (search && search.trim()) {

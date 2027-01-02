@@ -91,6 +91,12 @@ const requestSchema = new mongoose.Schema(
       ref: 'Attendance',
       default: null,
     },
+    // false = luồng v2 đã tạo đơn nhưng gửi thông báo thất bại -> backfill sẽ cấp lại;
+    // absent = đơn cũ trước nâng cấp -> chiếu/backfill theo baseline GET cũ.
+    notification_synced: {
+      type: Boolean,
+      default: null,
+    },
   },
   {
     timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
@@ -100,6 +106,8 @@ const requestSchema = new mongoose.Schema(
 
 requestSchema.index({ user_id: 1, status: 1, created_at: -1 });
 requestSchema.index({ status: 1, created_at: -1 });
+// Bảng đơn công khai & lọc đơn theo trạng thái/loại/khoảng ngày bắt đầu.
+requestSchema.index({ status: 1, type: 1, start_date: 1 });
 // Mỗi ca chỉ tối đa MỘT đơn auto-heal pending (idempotency + chống race double-click)
 requestSchema.index(
   { source_attendance_id: 1 },

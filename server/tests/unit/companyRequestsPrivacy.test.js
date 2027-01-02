@@ -96,7 +96,8 @@ async function runCompanyRequestsPrivacyTests(assert) {
     assert(res.statusCode === 200 && Array.isArray(items) && items.length === 4,
       'TC-COMPANY-01: GET bảng đơn công khai trả danh sách đơn của toàn công ty');
 
-    assert(capturedFilter && capturedFilter.status === 'approved' && capturedFilter.start_date.$regex === '^2026-12',
+    assert(capturedFilter && capturedFilter.status === 'approved'
+      && capturedFilter.start_date.$gte === '2026-12-01' && capturedFilter.start_date.$lt === '2027-01-01',
       'TC-COMPANY-02: Chỉ lấy đơn ĐÃ DUYỆT trong tháng được chọn (đơn chờ/từ chối không công khai)');
 
     const annual = items.find(i => i.id === 'req_annual');

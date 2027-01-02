@@ -38,6 +38,11 @@ const notificationSchema = new mongoose.Schema(
       type: Date,
       default: null,
     },
+    // Khóa xác định cho backfill/retry (chỉ dùng nội bộ, không trả về client).
+    notification_key: {
+      type: String,
+      default: null,
+    },
   },
   {
     timestamps: { createdAt: 'created_at', updatedAt: 'updated_at' },
@@ -45,5 +50,17 @@ const notificationSchema = new mongoose.Schema(
 );
 
 notificationSchema.index({ user_id: 1, is_read: 1, created_at: -1 });
+// GET /api/notifications lọc theo user/broadcast rồi sort created_at desc, limit 30.
+notificationSchema.index({ user_id: 1, created_at: -1 });
+// unique partial index: upsert theo notification_key an toàn trên nhiều instance,
+// không ảnh hưởng các thông báo cũ không có key.
+notificationSchema.index(
+  { notification_key: 1 },
+  {
+    unique: true,
+    partialFilterExpression: { notification_key: { $type: 'string' } },
+    name: 'uniq_notification_key',
+  }
+);
 
 module.exports = mongoose.model('Notification', notificationSchema);

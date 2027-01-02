@@ -99,5 +99,7 @@ const expenseSchema = new mongoose.Schema({
 
 expenseSchema.index({ user_id: 1, date: -1 });
 expenseSchema.index({ approval_status: 1, payment_status: 1 });
+// Lọc/sắp xếp chi tiêu theo tháng, năm (đổi từ $regex sang $gte/$lt).
+expenseSchema.index({ date: 1, created_at: -1 });
 
 module.exports = mongoose.model('Expense', expenseSchema);

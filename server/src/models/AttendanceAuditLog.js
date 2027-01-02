@@ -57,4 +57,7 @@ const attendanceAuditLogSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Audit log theo tháng + nhân viên (tránh COLLSCAN khi chốt công / tra cứu lịch sử).
+attendanceAuditLogSchema.index({ date: 1, user_id: 1 });
+
 module.exports = mongoose.model('AttendanceAuditLog', attendanceAuditLogSchema);

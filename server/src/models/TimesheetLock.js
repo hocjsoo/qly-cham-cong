@@ -48,5 +48,6 @@ const timesheetLockSchema = new mongoose.Schema(
 );
 
 timesheetLockSchema.index({ month: 1, year: 1, user_id: 1 }, { unique: true });
+timesheetLockSchema.index({ month: 1, year: 1, is_locked: 1 });
 
 module.exports = mongoose.model('TimesheetLock', timesheetLockSchema);

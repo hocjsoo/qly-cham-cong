@@ -185,13 +185,14 @@ async function runTask4RbacTests(assert) {
       && createdExpensePayload && createdExpensePayload.advanced_by === 'u-eb' && createdExpensePayload.paid_to_staff === true,
       'TC-SE8-13: Admin tạo chi vẫn đặt advanced_by/paid_to_staff được');
 
-    // TC-SE9B-01: year=.* không match-all — pattern vào $regex phải đã escape
+    // TC-SE9B-01: year=.* không match-all — khoảng ngày $gte/$lt rỗng thay cho $regex
     fundFilter = null;
     const fundList = await request(app).get('/api/funds?year=.*')
       .set('Authorization', `Bearer ${empATok}`);
     assert(fundList.status === 200
-      && fundFilter && fundFilter.date && fundFilter.date.$regex === '^\\.\\*-',
-      'TC-SE9B-01: GET /funds?year=.* -> $regex đã escape ".*" (không match-all)');
+      && fundFilter && fundFilter.date && !fundFilter.date.$regex
+      && fundFilter.date.$gte === fundFilter.date.$lt,
+      'TC-SE9B-01: GET /funds?year=.* -> range $gte/$lt rỗng (không match-all)');
 
     // TC-SE9B-02: payment_note object -> 400 thay vì crash .trim() khi markAsPaid
     const payObj = await request(app).put('/api/expenses/exp-t4/pay')

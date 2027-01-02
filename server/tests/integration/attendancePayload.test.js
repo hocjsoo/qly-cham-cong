@@ -48,7 +48,7 @@ async function runAttendancePayloadTests(assert) {
     modelFindById: Attendance.findById,
     find: Attendance.collection.find,
     findOne: Attendance.collection.findOne,
-    countDocuments: Attendance.collection.countDocuments,
+    aggregate: Attendance.collection.aggregate,
     userFind: User.collection.find,
     userDistinct: User.collection.distinct,
     userExists: User.exists,
@@ -78,7 +78,14 @@ async function runAttendancePayloadTests(assert) {
       return { toArray: async () => selected.map(row => projectRow(row, options.projection)) };
     };
     Attendance.collection.findOne = async (filter, options) => projectRow(record, options.projection);
-    Attendance.collection.countDocuments = async () => rows.length;
+    let countPipelines = [];
+    Attendance.collection.aggregate = (pipeline) => {
+      countPipelines.push(pipeline);
+      return { toArray: async () => [{
+        total: rows.length, pending: rows.length, approved: 0, rejected: 0,
+        with_photo: rows.filter(row => ![undefined, null, '', 'null', 'undefined'].includes(row.selfie_url)).length, with_device: rows.length,
+      }] };
+    };
     User.collection.find = () => ({ toArray: async () => [{
       _id: userId, full_name: 'Nhân sự kiểm thử', employee_code: 'TEST-01', avatar_url: null,
     }] });
@@ -114,8 +121,10 @@ async function runAttendancePayloadTests(assert) {
     assert(findCalls[0].options.skip === 2 && findCalls[0].options.limit === 2,
       'TC-PAYLOAD-06: Compact vẫn phân trang tại MongoDB');
     findCalls = [];
+    countPipelines = [];
     const counts = await invoke(getFlaggedAttendance, { query: { compact: 'true', counts_only: 'true' } });
-    assert(findCalls.length === 0 && counts.body.flagged.length === 0,
+    assert(findCalls.length === 0 && counts.body.flagged.length === 0 &&
+      countPipelines.length === 1 && countPipelines[0].filter(stage => stage.$group).length === 1,
       'TC-PAYLOAD-07: Chỉ tải số đếm không đọc bản ghi hoặc ảnh');
     await invoke(getFlaggedAttendance, { role: 'leader', query: { compact: 'true' } });
     assert(String(findCalls[0].filter.$and[0].user_id.$in[0]) === String(userId),
@@ -176,7 +185,7 @@ async function runAttendancePayloadTests(assert) {
     Attendance.findById = original.modelFindById;
     Attendance.collection.find = original.find;
     Attendance.collection.findOne = original.findOne;
-    Attendance.collection.countDocuments = original.countDocuments;
+    Attendance.collection.aggregate = original.aggregate;
     User.collection.find = original.userFind;
     User.collection.distinct = original.userDistinct;
     User.exists = original.userExists;

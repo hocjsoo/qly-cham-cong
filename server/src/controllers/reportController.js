@@ -10,6 +10,7 @@ const {
   combineUserFilters,
   canManageUserId,
 } = require('../utils/roleScope');
+const { monthRange, yearRange } = require('../utils/dateRange');
 
 const buildActiveAttendanceUserFilter = () => ({
   is_active: { $ne: false },
@@ -218,7 +219,7 @@ const getAttendanceStats = async (req, res) => {
     const userIds = await User.find(userFilter).distinct('_id');
     const [rawTodayRecords, rawMonthRecords] = await Promise.all([
       Attendance.find({ user_id: { $in: userIds }, date: today }),
-      Attendance.find({ user_id: { $in: userIds }, date: { $regex: `^${monthStr}` } }),
+      Attendance.find({ user_id: { $in: userIds }, date: monthRange(now.getFullYear(), now.getMonth() + 1) }),
     ]);
     const todayRecords = countableRecords(rawTodayRecords);
     const monthRecords = countableRecords(rawMonthRecords);
@@ -266,7 +267,7 @@ const getRanking = async (req, res) => {
 
     const attendances = await Attendance.find({
       user_id: { $in: userIds },
-      date: { $regex: `^${monthStr}` },
+      date: monthRange(y, m),
     });
 
     const ranked = users.map(u => {
@@ -324,7 +325,7 @@ const getPayroll = async (req, res) => {
       .populate('department_id', 'name');
 
     const userIds = users.map(u => u._id);
-    const attendances = await Attendance.find({ user_id: { $in: userIds }, date: { $regex: `^${monthStr}` } });
+    const attendances = await Attendance.find({ user_id: { $in: userIds }, date: monthRange(y, m) });
 
     // Số ngày làm chuẩn tháng (ước tính 22 ngày)
     const STANDARD_WORK_DAYS = 22;
@@ -413,7 +414,7 @@ const getIndividualDetailReport = async (req, res) => {
 
     const attendances = await Attendance.find({
       user_id: userId,
-      date: { $regex: `^${monthStr}` },
+      date: monthRange(y, m),
     }).sort({ date: 1 });
 
     const attMap = {};
@@ -602,9 +603,9 @@ const getLeaderboard = async (req, res) => {
       dateFilter = { date: { $gte: startW, $lte: endW } };
     } else if (timeframe === 'month') {
       const monthStr = `${y}-${String(m).padStart(2, '0')}`;
-      dateFilter = { date: { $regex: `^${monthStr}` } };
+      dateFilter = { date: monthRange(y, m) };
     } else if (timeframe === 'year') {
-      dateFilter = { date: { $regex: `^${y}-` } };
+      dateFilter = { date: yearRange(y) };
     } // 'all' means all records
 
     let userFilter = {

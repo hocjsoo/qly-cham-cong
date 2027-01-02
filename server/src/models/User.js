@@ -124,4 +124,12 @@ const userSchema = new mongoose.Schema(
   }
 );
 
+// Lọc nhân sự chấm công (is_active / employment_status / is_attendance_exempt)
+// và phạm vi quản lý của Leader (department_id / department_ids / manager_id / role).
+userSchema.index({ is_active: 1, employment_status: 1, is_attendance_exempt: 1 });
+userSchema.index({ manager_id: 1 });
+userSchema.index({ department_id: 1 });
+userSchema.index({ department_ids: 1 });
+userSchema.index({ role: 1 });
+
 module.exports = mongoose.model('User', userSchema);

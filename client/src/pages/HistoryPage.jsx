@@ -1,8 +1,8 @@
 // src/pages/HistoryPage.jsx
 // Lịch sử chấm công — Xem theo Tuần / Tháng / Năm, Chế độ Lịch Ô (Calendar Grid View), Xem Chi Tiết Ngày, Admin Override
 
-import { useState, useEffect, useCallback, useMemo } from 'react';
-import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, TrendingUp, Clock, AlertTriangle, List, Table2, Download, Edit2, X, LayoutGrid, Info, ChevronDown, ChevronUp, Trash2 } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { ChevronLeft, ChevronRight, Calendar as CalendarIcon, TrendingUp, Clock, AlertTriangle, List, Table2, Download, Edit2, X, LayoutGrid, Info, ChevronDown, ChevronUp, Trash2, WifiOff, RefreshCw } from 'lucide-react';
 import toast from 'react-hot-toast';
 import api from '../services/api';
 import { cachedGet, clearDataCache } from '../services/dataCache';
@@ -10,7 +10,9 @@ import useAuthStore from '../stores/authStore';
 import useSettingsStore from '../stores/settingsStore';
 import HeaderActions from '../components/HeaderActions';
 import useLatestRequest from '../hooks/useLatestRequest';
+import useOnlineStatus from '../hooks/useOnlineStatus';
 import { downloadBlob } from '../utils/downloadBlob';
+import { getNetworkErrorMessage, isBrowserOffline, isRequestCanceled } from '../utils/networkError';
 
 const fmt = (iso) => {
   if (!iso) return '—';
@@ -76,6 +78,7 @@ function getTimesheetSymbol(rec) {
 
 export default function HistoryPage() {
   const { user } = useAuthStore();
+  const isOnline = useOnlineStatus();
   const storedSettings = useSettingsStore(state => state.settings);
   const isAdmin = user?.role === 'admin';
   const isAdminOrManager = ['admin', 'leader', 'manager'].includes(user?.role);
@@ -85,7 +88,9 @@ export default function HistoryPage() {
   const [month, setMonth] = useState(now.getMonth() + 1);
   const [year, setYear] = useState(now.getFullYear());
   const [historyResult, setHistoryResult] = useState(null);
+  const [loadErrorState, setLoadErrorState] = useState(null);
   const [loading, setLoading] = useState(true);
+  const wasOfflineRef = useRef(!isOnline);
   const [viewMode, setViewMode] = useState('grid'); // 'grid' (Lịch ô) | 'list' | 'table'
 
   // Selected Day Detail Modal
@@ -111,6 +116,7 @@ export default function HistoryPage() {
   const sessionKey = `${user?._id || user?.id || ''}:${user?.role || ''}`;
   const historyKey = `${sessionKey}:${month}:${year}:${timeMode}:${selectedUserId}`;
   const data = historyResult?.key === historyKey ? historyResult.data : null;
+  const loadError = loadErrorState?.key === historyKey ? loadErrorState : null;
   const { beginRequest: beginHistoryRequest } = useLatestRequest(historyKey);
   const { beginRequest: beginHolidayRequest } = useLatestRequest(`${sessionKey}:${year}`);
   const { beginRequest: beginStaffRequest } = useLatestRequest(sessionKey);
@@ -164,6 +170,10 @@ export default function HistoryPage() {
   };
 
   const handleSaveHoliday = async () => {
+    if (!isOnline || isBrowserOffline()) {
+      toast.error('Bạn đang mất kết nối mạng. Không thể lưu ngày lễ lúc này — vui lòng thử lại khi có mạng.');
+      return;
+    }
     if (!holidayForm.name || !holidayForm.date) {
       toast.error('Vui lòng nhập tên ngày lễ và ngày bắt đầu');
       return;
@@ -192,13 +202,17 @@ export default function HistoryPage() {
       clearDataCache('/holidays');
       fetchHolidays(true);
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Lỗi lưu ngày nghỉ lễ');
+      toast.error(getNetworkErrorMessage(err, 'Lỗi lưu ngày nghỉ lễ'));
     } finally {
       setSubmittingHoliday(false);
     }
   };
 
   const handleDeleteHoliday = async (id) => {
+    if (!isOnline || isBrowserOffline()) {
+      toast.error('Bạn đang mất kết nối mạng. Không thể xóa ngày lễ lúc này — vui lòng thử lại khi có mạng.');
+      return;
+    }
     if (!window.confirm('Bạn có chắc muốn xóa ngày nghỉ lễ này?')) return;
     try {
       await api.delete(`/holidays/${id}`);
@@ -206,8 +220,8 @@ export default function HistoryPage() {
       setSelectedDayDate('');
       clearDataCache('/holidays');
       fetchHolidays(true);
-    } catch {
-      toast.error('Lỗi xóa ngày nghỉ lễ');
+    } catch (err) {
+      toast.error(getNetworkErrorMessage(err, 'Lỗi xóa ngày nghỉ lễ'));
     }
   };
 
@@ -228,14 +242,37 @@ export default function HistoryPage() {
     if (!request) return;
     try {
       setLoading(true);
+      setLoadErrorState(null);
+      if (isBrowserOffline()) return;
       const userParam = selectedUserId ? `&user_id=${selectedUserId}` : '';
       const { data: d } = await api.get(`/attendance/history?month=${month}&year=${year}&mode=${timeMode}${userParam}`, { signal: request.signal });
-      if (request.isCurrent()) setHistoryResult({ key: historyKey, data: d });
-    } catch { if (request.isCurrent()) toast.error('Lỗi tải lịch sử'); }
-    finally { if (request.isCurrent()) setLoading(false); }
+      if (request.isCurrent()) {
+        setHistoryResult({ key: historyKey, data: d });
+        setLoadErrorState(null);
+      }
+    } catch (err) {
+      if (!request.isCurrent() || isRequestCanceled(err)) return;
+      const message = getNetworkErrorMessage(err, 'Lỗi tải lịch sử chấm công. Vui lòng thử lại.');
+      setLoadErrorState({ key: historyKey, message });
+      toast.error(message);
+    } finally {
+      if (request.isCurrent()) setLoading(false);
+    }
   }, [month, selectedUserId, timeMode, year, historyKey, beginHistoryRequest]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (isOnline) {
+      if (wasOfflineRef.current) {
+        load();
+        fetchHolidays(true);
+      }
+      wasOfflineRef.current = false;
+    } else {
+      wasOfflineRef.current = true;
+    }
+  }, [isOnline, load, fetchHolidays]);
 
   const prev = () => {
     if (month === 1) { setMonth(12); setYear(y => y - 1); }
@@ -337,6 +374,10 @@ export default function HistoryPage() {
 
   const handleSaveOverride = async () => {
     if (!overrideRecord) return;
+    if (!isOnline || isBrowserOffline()) {
+      toast.error('Bạn đang mất kết nối mạng. Không thể lưu điều chỉnh lúc này — vui lòng thử lại khi có mạng.');
+      return;
+    }
     setSubmittingOverride(true);
     try {
       await api.put(`/attendance/override/${overrideRecord._id}`, overrideForm);
@@ -344,13 +385,17 @@ export default function HistoryPage() {
       setOverrideRecord(null);
       load();
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Lỗi điều chỉnh bản ghi');
+      toast.error(getNetworkErrorMessage(err, 'Lỗi điều chỉnh bản ghi'));
     } finally {
       setSubmittingOverride(false);
     }
   };
 
   const handleDeleteAttendance = async (recordId, dateStr) => {
+    if (!isOnline || isBrowserOffline()) {
+      toast.error('Bạn đang mất kết nối mạng. Không thể xóa bản ghi lúc này — vui lòng thử lại khi có mạng.');
+      return;
+    }
     const confirmMsg = dateStr
       ? `XÓA BẢN GHI CHẤM CÔNG NGÀY ${dateStr}?\n\nSau khi xóa, nhân viên sẽ có thể thực hiện chấm công lại từ đầu!`
       : `XÓA BẢN GHI CHẤM CÔNG NÀY?\n\nNhân viên sẽ có thể thực hiện chấm công lại!`;
@@ -363,7 +408,7 @@ export default function HistoryPage() {
       setOverrideRecord(null);
       load();
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Lỗi khi xóa bản ghi chấm công');
+      toast.error(getNetworkErrorMessage(err, 'Lỗi khi xóa bản ghi chấm công'));
     }
   };
 
@@ -451,6 +496,59 @@ export default function HistoryPage() {
       </div>
 
       <div className="container" style={{ paddingTop: '14px' }}>
+        {!isOnline && (
+          <div
+            role="alert"
+            className="card animate-fade-in"
+            style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              background: 'var(--red-soft)',
+              border: '1px solid var(--red)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <WifiOff size={18} color="var(--red)" style={{ flexShrink: 0 }} />
+              <div style={{ fontSize: '12px', color: 'var(--red)', fontWeight: 700 }}>
+                Bạn đang mất kết nối mạng. {data ? 'Đang hiển thị dữ liệu đã tải trước đó.' : 'Chưa thể tải lịch sử chấm công.'}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {loadError && !loading && data && isOnline && (
+          <div
+            role="alert"
+            className="card animate-fade-in"
+            style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              background: 'var(--yellow-soft)',
+              border: '1px solid var(--yellow)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <div style={{ fontSize: '12px', color: 'var(--text)', fontWeight: 600 }}>
+              {loadError.message}
+            </div>
+            <button
+              type="button"
+              onClick={() => { load(); fetchHolidays(true); }}
+              className="btn btn--ghost"
+              style={{ padding: '4px 10px', fontSize: '11px', flexShrink: 0, borderColor: 'var(--yellow)', color: 'var(--yellow)' }}
+            >
+              <RefreshCw size={13} /> Thử lại
+            </button>
+          </div>
+        )}
+
         {/* Admin Employee Selector Dropdown */}
         {isAdminOrManager && (
           <div className="card" style={{ marginBottom: '10px', padding: '10px 14px' }}>
@@ -595,8 +693,28 @@ export default function HistoryPage() {
 
         {loading && data && <div role="status" style={{ color: 'var(--text-muted)', fontSize: '12px', marginBottom: '10px' }}>Đang cập nhật lịch sử…</div>}
         {loading && !data ? (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
+          <div role="status" style={{ display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {[1, 2, 3].map(i => <div key={i} className="skeleton-card" style={{ height: '68px', borderRadius: '12px' }} />)}
+          </div>
+        ) : loadError && !data ? (
+          <div role="alert" className="card empty-state" style={{ padding: '28px 18px' }}>
+            <div style={{ color: loadError.isOffline ? 'var(--red)' : 'var(--yellow)', marginBottom: '8px', display: 'flex', justifyContent: 'center' }}>
+              {loadError.isOffline ? <WifiOff size={32} /> : <AlertTriangle size={32} />}
+            </div>
+            <div className="empty-state__title">
+              {loadError.isOffline ? 'Không có kết nối mạng' : 'Không thể tải lịch sử chấm công'}
+            </div>
+            <div className="empty-state__desc" style={{ marginBottom: '14px' }}>
+              {loadError.message}
+            </div>
+            <button
+              type="button"
+              onClick={() => { load(); fetchHolidays(true); }}
+              className="btn btn--primary"
+              style={{ gap: '6px' }}
+            >
+              <RefreshCw size={14} /> Thử lại
+            </button>
           </div>
         ) : timeMode === 'year' ? (
           /* YEAR DRILLDOWN VIEW: 12 Month Cards */

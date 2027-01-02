@@ -43,5 +43,6 @@ const holidaySchema = new mongoose.Schema(
 holidaySchema.index({ date: 1 });
 // Các truy vấn khoảng ngày lễ dùng cả điểm bắt đầu và kết thúc.
 holidaySchema.index({ end_date: 1 });
+holidaySchema.index({ date: 1, end_date: 1 });
 
 module.exports = mongoose.model('Holiday', holidaySchema);

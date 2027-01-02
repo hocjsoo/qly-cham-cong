@@ -404,10 +404,25 @@ async function runControllerIntegrationTests(assert) {
     return true;
   }
 
-  const originalAttCountDocuments = Attendance.countDocuments;
-  Attendance.countDocuments = function(query) {
-    const list = Array.from(mockSavedAttendanceMap.values()).filter(r => matchesAttQuery(r, query));
-    return Promise.resolve(list.length);
+  const originalAttAggregate = Attendance.aggregate;
+  Attendance.aggregate = async ([{ $match }]) => {
+    const rows = Array.from(mockSavedAttendanceMap.values()).filter(r => matchesAttQuery(r, $match));
+    if (!rows.length) return [];
+    const count = condition => rows.filter(row => matchesAttQuery(row, condition)).length;
+    return [{
+      total: rows.length,
+      pending: count({ $or: [
+        { verification_status: 'pending_review' },
+        { is_flagged: true, verification_status: { $nin: ['approved', 'rejected'] } },
+      ] }),
+      approved: count({ verification_status: 'approved' }),
+      rejected: count({ verification_status: 'rejected' }),
+      with_photo: count({ selfie_url: { $exists: true, $nin: [null, '', 'null', 'undefined'] } }),
+      with_device: count({ $or: [
+        { flag_reasons: { $in: ['DEVICE_UNTRUSTED', 'MULTI_ACCOUNT_SAME_DEVICE'] } },
+        { flag_reason: { $regex: /thiết bị|device/i } },
+      ] }),
+    }];
   };
 
   Attendance.findOne = function(query) {
@@ -2564,7 +2579,7 @@ async function runControllerIntegrationTests(assert) {
     Attendance.find = originalAttFind;
     Attendance.create = originalAttCreate;
     Attendance.prototype.save = originalAttSave;
-    Attendance.countDocuments = originalAttCountDocuments;
+    Attendance.aggregate = originalAttAggregate;
     DeviceRegistry.find = originalDevRegFind;
     DeviceRegistry.findOneAndUpdate = originalDevRegFindOneAndUpdate;
     DeviceSession.findOne = originalDevSessFindOne;

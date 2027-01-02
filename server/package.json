@@ -8,8 +8,10 @@
     "dev": "nodemon src/server.js",
     "test": "node tests/runner.js",
     "test:coverage": "c8 --reporter=text-summary --reporter=text npm test",
-    "test:db": "node tests/db/moneyFlows.test.js && node tests/db/concurrency.test.js && node tests/db/freezeOp3.test.js",
-    "db:init": "node src/database/init.js"
+    "test:db": "node tests/db/moneyFlows.test.js && node tests/db/concurrency.test.js && node tests/db/freezeOp3.test.js && node tests/db/notificationReadonlyAndIndexes.test.js",
+    "db:init": "node src/database/init.js",
+    "db:indexes": "node src/database/ensureIndexes.js",
+    "db:backfill-notifications": "node src/database/backfillNotifications.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

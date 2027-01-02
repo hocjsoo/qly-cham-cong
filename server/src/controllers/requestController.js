@@ -21,6 +21,12 @@ const {
   buildLeaderUserScope,
   canManageUserId,
 } = require('../utils/roleScope');
+const { monthRange } = require('../utils/dateRange');
+const {
+  buildV2ReviewerSpecs,
+  buildV2OwnerSubmittedSpec,
+  buildV2PostCommitSpec,
+} = require('../utils/requestNotifications');
 
 // Danh mục loại đơn chuẩn ở utils/requestTypes.js (16 loại)
 const VALID_TYPES = REQUEST_TYPE_KEYS;
@@ -35,6 +41,20 @@ const getRequestPagination = query => {
 };
 
 const escapeRegex = value => String(value || '').replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+// Gửi thông báo có khóa xác định: retry / 2 instance không tạo trùng.
+const upsertNotificationSpec = spec => Notification.collection.updateOne(
+  { notification_key: spec.notification_key },
+  { $setOnInsert: spec },
+  { upsert: true }
+);
+
+// req.query.month có thể là mảng (?month[]=2026-12 hoặc ?month=2026-12&month=...).
+// Chuẩn hóa về string trước khi .slice() để tương đương baseline `^${month}` và không 500.
+const normalizeMonthParam = value => {
+  if (Array.isArray(value)) value = value.length === 1 ? value[0] : value.join(',');
+  return value === undefined || value === null ? '' : String(value);
+};
 
 // Cờ cảnh báo thời hạn theo Quy chế ET-HR-2027 — chỉ để nhắc, không chặn duyệt
 // (Đ.6: giải trình trong 07 ngày kể từ ngày phát sinh, hoặc đến hết tháng — tùy hạn nào tới trước)
@@ -109,7 +129,8 @@ const getMyRequests = async (req, res) => {
     const filter = { user_id: req.user._id };
     if (status) filter.status = status;
     if (type) filter.type = type;
-    if (/^\d{4}-\d{2}$/.test(month || '')) filter.start_date = { $regex: `^${month}` };
+    const qMonth = normalizeMonthParam(month);
+    if (/^\d{4}-\d{2}$/.test(qMonth)) filter.start_date = monthRange(qMonth.slice(0, 4), qMonth.slice(5, 7));
     const searchText = String(search || '').trim();
     const matchesOwner = searchText && [req.user.full_name, req.user.employee_code]
       .some(value => String(value || '').toLowerCase().includes(searchText.toLowerCase()));
@@ -310,6 +331,7 @@ const createRequest = async (req, res) => {
       project_name: project_name || null,
       reason: finalReason,
       attachment_url: attachment_url || null,
+      notification_synced: false,
     });
 
     // Cảnh báo nghiệp vụ (không chặn): nghỉ riêng vượt định mức theo Quy chế Đ.10
@@ -346,30 +368,25 @@ const createRequest = async (req, res) => {
       _id: { $ne: userId }
     });
 
-    const senderName = req.user.full_name || 'Nhân viên';
-    const notifs = reviewers.map((r) => ({
-      user_id: r._id,
-      title: `📝 Đơn mới từ ${senderName}`,
-      message: type === 'vehicle_update'
-        ? `${senderName} vừa gửi đơn "Đổi thông tin gửi xe". Nơi gửi: ${proposed_parking_location || '17T10'}`
-        : `${senderName} vừa gửi đơn "${TYPE_LABELS[type]}" ngày ${start_date}. Lý do: "${finalReason}"`,
-      type: 'request',
-      link: '/requests',
-    }));
-
-    if (notifs.length > 0) {
-      try { await Notification.insertMany(notifs); } catch (_) {}
+    // Gửi thông báo có khóa xác định. Nếu 1 thông báo gửi thất bại thì đơn VẪN thành công
+    // (201) và notification_synced giữ false để backfill / chiếu in-memory cấp lại khi cần.
+    const specs = [
+      ...buildV2ReviewerSpecs(request, req.user, reviewers),
+      buildV2OwnerSubmittedSpec(request),
+    ];
+    let allNotificationsSent = true;
+    for (const spec of specs) {
+      try {
+        await upsertNotificationSpec(spec);
+      } catch (err) {
+        if (err && err.code === 11000) continue;
+        allNotificationsSent = false;
+        console.error('CreateRequest notification error:', err.message);
+      }
     }
-
-    try {
-      await Notification.create({
-        user_id: userId,
-        title: 'Đã gửi đơn thành công',
-        message: `Đơn "${TYPE_LABELS[type]}" ngày ${start_date} của bạn đã được gửi và đang chờ duyệt.`,
-        type: 'request',
-        link: '/requests',
-      });
-    } catch (_) {}
+    if (allNotificationsSent) {
+      await Request.updateOne({ _id: request._id }, { $set: { notification_synced: true } }).catch(() => {});
+    }
 
     res.status(201).json({
       message: `Gửi đơn "${TYPE_LABELS[type]}" thành công! Đang chờ duyệt.`,
@@ -403,7 +420,10 @@ const getPendingRequests = async (req, res) => {
     if (req.query.status === 'pending') requestFilter.status = 'pending';
     if (req.query.status === 'history') requestFilter.status = { $ne: 'pending' };
     if (req.query.type) requestFilter.type = req.query.type;
-    if (/^\d{4}-\d{2}$/.test(req.query.month || '')) requestFilter.start_date = { $regex: `^${req.query.month}` };
+    const qMonth = normalizeMonthParam(req.query.month);
+    if (/^\d{4}-\d{2}$/.test(qMonth)) {
+      requestFilter.start_date = monthRange(qMonth.slice(0, 4), qMonth.slice(5, 7));
+    }
     const searchText = String(req.query.search || '').trim();
     if (searchText) {
       const regex = new RegExp(escapeRegex(searchText), 'i');
@@ -463,14 +483,15 @@ const COMPANY_SENSITIVE_TYPES = ['sick_leave', 'maternity_leave', 'special_leave
 
 const getCompanyRequests = async (req, res) => {
   try {
-    const monthParam = /^\d{4}-\d{2}$/.test(String(req.query.month || ''))
-      ? String(req.query.month)
+    const qMonth = normalizeMonthParam(req.query.month);
+    const monthParam = /^\d{4}-\d{2}$/.test(qMonth)
+      ? qMonth
       : getVnToday().slice(0, 7);
 
     const filter = {
       // Chỉ đơn đã duyệt mới lên bảng công khai (đơn chờ/từ chối vẫn riêng tư)
       status: 'approved',
-      start_date: { $regex: `^${monthParam}` },
+      start_date: monthRange(monthParam.slice(0, 4), monthParam.slice(5, 7)),
     };
     if (req.query.type) filter.type = String(req.query.type);
 
@@ -1146,13 +1167,7 @@ const approveRequest = async (req, res) => {
 
   // 6. [P2] Post-Commit Isolation: Không gây lỗi 500 cho client khi dữ liệu đã commit thành công
   try {
-    await Notification.create({
-      user_id: initialReq.user_id,
-      title: '✅ Đơn của bạn đã được duyệt!',
-      message: `Đơn ${TYPE_LABELS[initialReq.type] || initialReq.type} ngày ${initialReq.start_date} đã được duyệt!`,
-      type: 'request',
-      link: '/requests',
-    });
+    await upsertNotificationSpec(buildV2PostCommitSpec(initialReq, 'approved'));
 
     logAction({
       performed_by: req.user._id,
@@ -1164,6 +1179,7 @@ const approveRequest = async (req, res) => {
     });
   } catch (postCommitErr) {
     console.error('Post-commit notification/audit error:', postCommitErr);
+    await Request.updateOne({ _id: initialReq._id }, { $set: { notification_synced: false } }).catch(() => {});
   }
 
   // [P3] Trả về đối tượng Request đã cập nhật trạng thái mới nhất
@@ -1209,13 +1225,7 @@ const rejectRequest = async (req, res) => {
 
     // Post-action notifications
     try {
-      await Notification.create({
-        user_id: request.user_id,
-        title: '❌ Đơn của bạn bị từ chối',
-        message: `Đơn ${TYPE_LABELS[request.type] || request.type} ngày ${request.start_date} đã bị từ chối. Lý do: ${reviewer_note}`,
-        type: 'request',
-        link: '/requests',
-      });
+      await upsertNotificationSpec(buildV2PostCommitSpec(request, 'rejected', reviewer_note.trim()));
 
       logAction({
         performed_by: req.user._id,
@@ -1225,7 +1235,10 @@ const rejectRequest = async (req, res) => {
         description: `Từ chối đơn ${TYPE_LABELS[request.type]}: ${reviewer_note}`,
         req,
       });
-    } catch (_) {}
+    } catch (notifyErr) {
+      console.error('RejectRequest notification/audit error:', notifyErr.message);
+      await Request.updateOne({ _id: request._id }, { $set: { notification_synced: false } }).catch(() => {});
+    }
 
     const responseData = request.toObject ? request.toObject() : request;
     res.json({ message: 'Đã từ chối đơn ❌', request: responseData });
@@ -1426,13 +1439,7 @@ const revertRequest = async (req, res) => {
   // [P2] Post-Commit Isolation
   try {
     if (initialReq.user_id.toString() !== req.user._id.toString()) {
-      await Notification.create({
-        user_id: initialReq.user_id,
-        title: '🔄 Đơn đã được chuyển về Chờ duyệt',
-        message: `Đơn ${TYPE_LABELS[initialReq.type] || initialReq.type} ngày ${initialReq.start_date} đã được quản lý chuyển về trạng thái Chờ duyệt để xem xét lại.`,
-        type: 'request',
-        link: '/requests',
-      });
+      await upsertNotificationSpec(buildV2PostCommitSpec(initialReq, 'reverted'));
     }
 
     logAction({
@@ -1443,7 +1450,10 @@ const revertRequest = async (req, res) => {
       description: `Hoàn tác đơn ${TYPE_LABELS[initialReq.type]} từ ${initialReq.status} về pending`,
       req,
     });
-  } catch (_) {}
+  } catch (notifyErr) {
+    console.error('RevertRequest notification/audit error:', notifyErr.message);
+    await Request.updateOne({ _id: initialReq._id }, { $set: { notification_synced: false } }).catch(() => {});
+  }
 
   // [P3] Trả về đối tượng Request mới nhất
   const responseData = updatedRequestDoc

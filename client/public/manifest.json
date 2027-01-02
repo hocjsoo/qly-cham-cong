@@ -2,21 +2,35 @@
   "short_name": "Kiến trúc ET",
   "name": "Kiến trúc ET — Chấm Công Thông Minh",
   "description": "Hệ thống quản lý chấm công và nhân sự thông minh Kiến trúc ET",
+  "id": "/",
   "icons": [
     {
-      "src": "/logo.png",
+      "src": "/pwa-192x192.png",
       "type": "image/png",
       "sizes": "192x192",
       "purpose": "any"
     },
     {
-      "src": "/logo.png",
+      "src": "/pwa-512x512.png",
       "type": "image/png",
       "sizes": "512x512",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "/pwa-maskable-192x192.png",
+      "type": "image/png",
+      "sizes": "192x192",
+      "purpose": "maskable"
+    },
+    {
+      "src": "/pwa-maskable-512x512.png",
+      "type": "image/png",
+      "sizes": "512x512",
+      "purpose": "maskable"
     }
   ],
   "start_url": "/checkin",
+  "scope": "/",
   "background_color": "#101214",
   "theme_color": "#17191b",
   "display": "standalone",

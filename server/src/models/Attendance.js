@@ -210,5 +210,8 @@ attendanceSchema.index({ user_id: 1, date: 1 }, { unique: true });
 // Exact same-device lookup for the daily anti-fraud guard. IP is deliberately
 // excluded because many employees legitimately share one office/Wi-Fi IP.
 attendanceSchema.index({ date: 1, hardware_uuid: 1, user_id: 1 });
+// Hot queries: báo cáo/tháng/năm theo khoảng ngày, và danh sách ca cảnh báo/duyệt selfie.
+attendanceSchema.index({ date: 1 });
+attendanceSchema.index({ verification_status: 1, is_flagged: 1, date: -1 });
 
 module.exports = mongoose.model('Attendance', attendanceSchema);

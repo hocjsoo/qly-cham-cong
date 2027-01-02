@@ -1,75 +1,16 @@
 // controllers/notificationController.js - Notification Engine
 const Notification = require('../models/Notification');
 const Announcement = require('../models/Announcement');
-const User = require('../models/User');
-const Request = require('../models/Request');
 const Holiday = require('../models/Holiday');
-const {
-  isLeaderRole,
-  buildLeaderUserScope,
-} = require('../utils/roleScope');
+const { projectMissingNotifications } = require('../services/notificationBackfill');
 
-const TYPE_LABELS = {
-  late: 'Đi muộn', early_leave: 'Về sớm', forgot_checkout: 'Bổ sung giờ checkout', overtime: 'Tăng ca',
-  business_trip: 'Công tác trong nước', foreign_trip: 'Công tác nước ngoài', wfh: 'Work from home',
-  sick_leave: 'Nghỉ ốm', annual_leave: 'Nghỉ phép', unpaid_leave: 'Nghỉ không lương',
-  special_leave: 'Nghỉ Hỷ/Tang/Việc riêng', maternity_leave: 'Thai sản/Khám thai/Dưỡng sức',
-  compensatory_leave: 'Đổi ca/Nghỉ bù', night_shift: 'Đăng ký ca đêm',
-  vehicle_update: 'Đổi thông tin gửi xe', other: 'Đơn từ'
-};
-
-// GET /api/notifications
+// GET /api/notifications — READ-ONLY.
+// Thông báo được tạo đồng bộ tại các luồng nghiệp vụ (gửi/duyệt/từ chối/hoàn tác đơn,
+// tạo/cập nhật ngày lễ, broadcast). Polling không được ghi DB để tránh upsert/enrich
+// lặp lại trên mỗi lần load trang và gây quá tải Render free tier.
 const getNotifications = async (req, res) => {
   try {
     const userId = req.user._id;
-
-    // Tự động đồng bộ đơn của chính người dùng và đơn chờ duyệt đúng phạm vi quản lý.
-    const requestConditions = [{ user_id: userId }];
-    if (req.user.role === 'admin') {
-      requestConditions.push({ status: 'pending' });
-    } else if (isLeaderRole(req.user)) {
-      const teamUserIds = await User.find(
-        buildLeaderUserScope(req.user, { includeSelf: false })
-      ).distinct('_id');
-      requestConditions.push({ status: 'pending', user_id: { $in: teamUserIds } });
-    }
-
-    const userRequests = await Request.find({ $or: requestConditions })
-      .populate('user_id', 'full_name')
-      .sort({ created_at: -1 })
-      .limit(30);
-
-    for (const r of userRequests) {
-      const typeLabel = TYPE_LABELS[r.type] || 'Đơn từ';
-      
-      // Nếu là đơn của chính user
-      if (r.user_id && (r.user_id._id || r.user_id).toString() === userId.toString()) {
-        const notifTitle = r.status === 'approved' ? '✅ Đơn của bạn đã được duyệt'
-          : r.status === 'rejected' ? '❌ Đơn của bạn bị từ chối'
-          : '📝 Đã gửi đơn thành công';
-          
-        const notifMsg = r.status === 'approved' ? `Đơn "${typeLabel}" ngày ${r.start_date} đã được duyệt!`
-          : r.status === 'rejected' ? `Đơn "${typeLabel}" ngày ${r.start_date} bị từ chối. Lý do: "${r.reviewer_note || ''}"`
-          : `Đơn "${typeLabel}" ngày ${r.start_date} đã được gửi thành công và đang chờ duyệt.`;
-
-        await Notification.updateOne(
-          { user_id: userId, title: notifTitle, message: notifMsg },
-          { $setOnInsert: { user_id: userId, title: notifTitle, message: notifMsg, type: 'request', link: '/requests', is_read: false, created_at: r.created_at || new Date() } },
-          { upsert: true }
-        );
-      } else if ((req.user.role === 'admin' || isLeaderRole(req.user)) && r.status === 'pending') {
-        // Nếu user là Admin/Manager và có đơn chờ duyệt
-        const senderName = r.user_id?.full_name || 'Nhân viên';
-        const notifTitle = `📝 Đơn từ mới cần duyệt: ${senderName}`;
-        const notifMsg = `${senderName} vừa gửi đơn "${typeLabel}" ngày ${r.start_date}. Lý do: "${r.reason}"`;
-
-        await Notification.updateOne(
-          { user_id: userId, title: notifTitle },
-          { $setOnInsert: { user_id: userId, title: notifTitle, message: notifMsg, type: 'request', link: '/requests', is_read: false, created_at: r.created_at || new Date() } },
-          { upsert: true }
-        );
-      }
-    }
 
     // Fetch notifications for user or broadcast (user_id = null)
     const notifications = await Notification.find({
@@ -82,25 +23,32 @@ const getNotifications = async (req, res) => {
       .limit(30)
       .lean();
 
-    // Auto-enrich holiday announcement notifications with full Holiday note if missing
-    try {
-      const holidays = await Holiday.find().lean();
-      if (holidays && holidays.length > 0) {
-        for (const n of notifications) {
-          if (n.type === 'announcement' && n.title && (n.title.includes('NGHỈ LỄ') || n.title.includes('THÔNG BÁO'))) {
-            const cleanTitle = n.title.replace(/^📢\s*(THÔNG BÁO|CẬP NHẬT LỊCH)?\s*(NGHỈ LỄ:?)?\s*/i, '').trim().toUpperCase();
-            const matchedHoliday = holidays.find(h => 
-              h.name.toUpperCase().includes(cleanTitle) ||
-              cleanTitle.includes(h.name.toUpperCase()) ||
-              (n.message && n.message.includes(h.name))
-            );
+    // Chuyển tiếp sau nâng cấp: đơn cũ / đơn gửi thông báo thất bại vẫn xuất hiện
+    // trong GET mà KHÔNG phát sinh bất kỳ lượt ghi DB nào (backfill chạy riêng).
+    const merged = await projectMissingNotifications(req.user, notifications, 30);
 
-            if (matchedHoliday && matchedHoliday.note && matchedHoliday.note.trim()) {
-              const fullMessage = matchedHoliday.note.trim();
-              
-              if (n.message !== fullMessage) {
-                n.message = fullMessage;
-                await Notification.findByIdAndUpdate(n._id, { message: fullMessage }).catch(() => {});
+    // Enrich holiday announcement notifications in-memory only (không ghi DB trên GET)
+    try {
+      const hasHolidayAnnouncement = merged.some(
+        n => n.type === 'announcement' && n.title && (n.title.includes('NGHỈ LỄ') || n.title.includes('THÔNG BÁO'))
+      );
+      if (hasHolidayAnnouncement) {
+        const holidays = await Holiday.find().select('name note').lean();
+        if (holidays && holidays.length > 0) {
+          for (const n of merged) {
+            if (n.type === 'announcement' && n.title && (n.title.includes('NGHỈ LỄ') || n.title.includes('THÔNG BÁO'))) {
+              const cleanTitle = n.title.replace(/^📢\s*(THÔNG BÁO|CẬP NHẬT LỊCH)?\s*(NGHỈ LỄ:?)?\s*/i, '').trim().toUpperCase();
+              const matchedHoliday = holidays.find(h =>
+                h.name.toUpperCase().includes(cleanTitle) ||
+                cleanTitle.includes(h.name.toUpperCase()) ||
+                (n.message && n.message.includes(h.name))
+              );
+
+              if (matchedHoliday && matchedHoliday.note && matchedHoliday.note.trim()) {
+                const fullMessage = matchedHoliday.note.trim();
+                if (n.message !== fullMessage) {
+                  n.message = fullMessage;
+                }
               }
             }
           }
@@ -110,12 +58,12 @@ const getNotifications = async (req, res) => {
       // Non-blocking enrichment
     }
 
-    const formattedNotifications = notifications.map(notification => {
+    const formattedNotifications = merged.map(notification => {
       const isBroadcast = !notification.user_id;
       const isRead = isBroadcast
         ? (notification.read_by || []).some(readerId => String(readerId) === String(userId))
         : Boolean(notification.is_read);
-      const { read_by, ...safeNotification } = notification;
+      const { read_by, notification_key: _key, ...safeNotification } = notification;
       return { ...safeNotification, is_read: isRead };
     });
     const unreadCount = formattedNotifications.filter(notification => !notification.is_read).length;

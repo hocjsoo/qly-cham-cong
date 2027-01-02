@@ -3,7 +3,7 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { MapPin, CheckCircle, LogOut, Flame, Clock, Navigation, AlertTriangle, ChevronRight, Crosshair, X, Megaphone, Calendar, HeartPulse, Sparkles, Briefcase, Shield, ChevronDown, ChevronUp } from 'lucide-react';
+import { MapPin, CheckCircle, LogOut, Flame, Clock, Navigation, AlertTriangle, ChevronRight, Crosshair, X, Megaphone, Calendar, HeartPulse, Sparkles, Briefcase, Shield, ChevronDown, ChevronUp, WifiOff, RefreshCw } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import toast from 'react-hot-toast';
 import api from '../services/api';
@@ -11,8 +11,10 @@ import { cachedGet } from '../services/dataCache';
 import useAuthStore from '../stores/authStore';
 import useSettingsStore from '../stores/settingsStore';
 import HeaderActions from '../components/HeaderActions';
+import useOnlineStatus from '../hooks/useOnlineStatus';
 import { getDeviceFingerprint } from '../utils/deviceFingerprint';
 import { compressImageFile as compressSelfieFile } from '../utils/compressImage';
+import { getNetworkErrorMessage, isBrowserOffline, isOfflineOrNetworkError } from '../utils/networkError';
 
 let moduleCheckInCache = null;
 let moduleCheckInTime = 0;
@@ -77,6 +79,7 @@ function LiveClock() {
 
 export default function CheckInPage() {
   const { user } = useAuthStore();
+  const isOnline = useOnlineStatus();
   const fetchSystemSettings = useSettingsStore(state => state.fetchSettings);
   const navigate = useNavigate();
   const currentDateVN = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
@@ -103,6 +106,8 @@ export default function CheckInPage() {
   const [selectedAnniversary, setSelectedAnniversary] = useState(null);
   const [selectedHoliday, setSelectedHoliday] = useState(null);
   const [loading, setLoading] = useState(() => !hasFreshCheckInCache);
+  const [loadError, setLoadError] = useState(null);
+  const [actionError, setActionError] = useState(null);
   const [settings, setSettings] = useState(null);
   const [isOutsideOffice, setIsOutsideOffice] = useState(false);
   const [outsideType, setOutsideType] = useState('wfh'); // 'wfh' | 'client' | 'site'
@@ -110,6 +115,8 @@ export default function CheckInPage() {
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [isAfterOtThreshold, setIsAfterOtThreshold] = useState(() => new Date().getHours() >= 18);
+  const loadRequestIdRef = useRef(0);
+  const wasOfflineRef = useRef(!isOnline);
 
   // GPS state
   const [gpsPosition, setGpsPosition] = useState(null);  // { lat, lng, accuracy, acquiredAt }
@@ -161,20 +168,24 @@ export default function CheckInPage() {
     return () => clearInterval(timer);
   }, []);
 
-  const loadData = useCallback(async () => {
+  const loadData = useCallback(async ({ force = false } = {}) => {
+    const reqId = ++loadRequestIdRef.current;
     try {
-      if (moduleCheckInCache?.cacheKey !== checkInCacheKey || Date.now() - moduleCheckInTime >= 60000) {
+      if (force || moduleCheckInCache?.cacheKey !== checkInCacheKey || Date.now() - moduleCheckInTime >= 60000) {
         setLoading(true);
       }
+      setLoadError(null);
+      if (isBrowserOffline()) return;
       const todayVN = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
       const [yearVal, monthVal] = todayVN.split('-').map(Number);
 
       const [todayRes, settingsRes, projRes, locRes] = await Promise.all([
         api.get("/attendance/today"),
-        fetchSystemSettings().then(data => ({ data })),
-        cachedGet("/projects?active_only=true", { ttl: 120000 }),
-        cachedGet("/locations", { ttl: 300000 }),
+        fetchSystemSettings({ force }).then(data => ({ data })),
+        cachedGet("/projects?active_only=true", { ttl: 120000, force }),
+        cachedGet("/locations", { ttl: 300000, force }),
       ]);
+      if (reqId !== loadRequestIdRef.current) return;
       setToday(todayRes.data.attendance || null);
       setActiveShift(todayRes.data.active_shift || null);
       setIsOvernightShiftActive(Boolean(todayRes.data.is_active_overnight_shift));
@@ -201,6 +212,7 @@ export default function CheckInPage() {
         cachedGet("/holidays?year=" + yearVal + "&month=" + monthVal, { ttl: 300000 }).catch(() => ({ data: [] })),
         cachedGet("/tts-schedules?week_start=" + getCurrentWeekStart(), { ttl: 180000 }).catch(() => ({ data: null })),
       ]).then(([annRes, bdayRes, annivRes, holRes, dutyRes]) => {
+        if (reqId !== loadRequestIdRef.current) return;
         setAnnouncements(Array.isArray(annRes?.data) ? annRes.data : []);
         setBirthdays(bdayRes.data?.birthdays || []);
         setAnniversaries(annivRes.data?.anniversaries || []);
@@ -250,10 +262,14 @@ export default function CheckInPage() {
         myProjects: resolvedMyProjs,
       };
       moduleCheckInTime = Date.now();
-    } catch {
-      toast.error('Lỗi tải thông tin chấm công');
+      setLoadError(null);
+    } catch (err) {
+      if (reqId !== loadRequestIdRef.current) return;
+      const message = getNetworkErrorMessage(err, 'Lỗi tải thông tin chấm công. Vui lòng thử lại.');
+      setLoadError(message);
+      toast.error(message);
     } finally {
-      setLoading(false);
+      if (reqId === loadRequestIdRef.current) setLoading(false);
     }
   }, [checkInCacheKey, fetchSystemSettings, user]);
 
@@ -301,7 +317,20 @@ export default function CheckInPage() {
   useEffect(() => {
     acquireGPS();
     loadData();
+    return () => { loadRequestIdRef.current += 1; };
   }, [acquireGPS, loadData]);
+
+  useEffect(() => {
+    if (isOnline) {
+      if (wasOfflineRef.current) {
+        setActionError(null);
+        loadData({ force: true });
+      }
+      wasOfflineRef.current = false;
+    } else {
+      wasOfflineRef.current = true;
+    }
+  }, [isOnline, loadData]);
 
   const handleSelfieFileSelect = async (e) => {
     const file = e.target.files?.[0];
@@ -327,6 +356,12 @@ export default function CheckInPage() {
   };
 
   const handleCheckIn = async (overrideSelfie = null, overrideType = null) => {
+    if (!isOnline || isBrowserOffline()) {
+      const msg = 'Bạn đang mất kết nối mạng. Chấm công chưa được gửi hoặc xác nhận — vui lòng kết nối mạng và thử lại.';
+      setActionError(msg);
+      toast.error(msg, { duration: 6000 });
+      return;
+    }
     const checkInType = overrideType || (isOutsideOffice ? outsideType : 'office');
 
     const currentGPS = await ensureFreshGPS(gpsPosition);
@@ -340,6 +375,7 @@ export default function CheckInPage() {
     }
 
     setSubmitting(true);
+    setActionError(null);
     try {
       let deviceInfo = {};
       try {
@@ -368,9 +404,13 @@ export default function CheckInPage() {
       }
 
       const { data } = await api.post('/attendance/checkin', payload);
+      if (!data?.attendance) {
+        throw new Error('Máy chủ chưa xác nhận bản ghi chấm công. Vui lòng tải lại trạng thái trước khi thử lại.');
+      }
 
       toast.success(data.message || 'Check-in thành công!');
       setToday(data.attendance);
+      setActionError(null);
       moduleCheckInCache = null;
       moduleCheckInTime = 0;
       setShowSelfieModal(false);
@@ -394,9 +434,15 @@ export default function CheckInPage() {
       }
     } catch (err) {
       const errorData = err?.response?.data || err?.data;
-      const errorMsg = errorData?.error || errorData?.message || err?.message || 'Lỗi chấm công';
+      const isNetErr = isOfflineOrNetworkError(err);
+      const errorMsg = isNetErr
+        ? `${getNetworkErrorMessage(err)} Chấm công chưa được xác nhận — vui lòng thử lại khi có mạng.`
+        : (errorData?.error || errorData?.message || err?.message || 'Lỗi chấm công');
 
-      if (errorData?.step_up_required) {
+      if (isNetErr) {
+        setActionError(errorMsg);
+        toast.error(errorMsg, { duration: 7000 });
+      } else if (errorData?.step_up_required) {
         setSelfieReason(errorMsg);
         setShowSelfieModal(true);
         toast.error(errorMsg, { duration: 6000 });
@@ -404,7 +450,8 @@ export default function CheckInPage() {
         toast.error(errorMsg, { duration: 8000 });
         setShowOutsideChoice(true);
       } else {
-        toast.error(errorData?.error || 'Lỗi chấm công');
+        setActionError(errorMsg);
+        toast.error(errorMsg);
       }
     } finally {
       setSubmitting(false);
@@ -412,6 +459,12 @@ export default function CheckInPage() {
   };
 
   const handleCheckOut = async () => {
+    if (!isOnline || isBrowserOffline()) {
+      const msg = 'Bạn đang mất kết nối mạng. Check-out chưa được gửi hoặc xác nhận — vui lòng kết nối mạng và thử lại.';
+      setActionError(msg);
+      toast.error(msg, { duration: 6000 });
+      return;
+    }
     const currentGPS = await ensureFreshGPS(gpsPosition);
     if (!currentGPS) {
       toast.error('Cần có GPS để check-out. Vui lòng bật quyền định vị rồi thử lại.');
@@ -422,6 +475,7 @@ export default function CheckInPage() {
       return;
     }
     setSubmitting(true);
+    setActionError(null);
     try {
       const { data } = await api.post('/attendance/checkout', {
         lat: currentGPS.lat,
@@ -430,8 +484,12 @@ export default function CheckInPage() {
         gps_acquired_at: new Date(currentGPS.acquiredAt).toISOString(),
         note: null,
       });
-      toast.success(data.message);
+      if (!data?.attendance) {
+        throw new Error('Máy chủ chưa xác nhận bản ghi check-out. Vui lòng tải lại trạng thái trước khi thử lại.');
+      }
+      toast.success(data.message || 'Check-out thành công!');
       setToday(data.attendance);
+      setActionError(null);
       setActiveShift(null);
       setIsOvernightShiftActive(false);
       moduleCheckInCache = null;
@@ -464,7 +522,12 @@ export default function CheckInPage() {
         setShowExplanationModal(true);
       }
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Lỗi check-out');
+      const isNetErr = isOfflineOrNetworkError(err);
+      const errorMsg = isNetErr
+        ? `${getNetworkErrorMessage(err)} Check-out chưa được xác nhận — vui lòng thử lại khi có mạng.`
+        : (err?.response?.data?.error || err?.message || 'Lỗi check-out');
+      setActionError(errorMsg);
+      toast.error(errorMsg, { duration: isNetErr ? 7000 : 4000 });
     } finally {
       setSubmitting(false);
     }
@@ -472,6 +535,10 @@ export default function CheckInPage() {
 
   const handleCreateExplanationRequest = async () => {
     if (!explanationReason.trim()) { toast.error('Vui lòng nhập lý do giải trình'); return; }
+    if (!isOnline || isBrowserOffline()) {
+      toast.error('Bạn đang mất kết nối mạng. Không thể gửi đơn giải trình lúc này — vui lòng thử lại khi có mạng.', { duration: 6000 });
+      return;
+    }
     try {
       const todayStr = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
       await api.post('/requests', { type: explanationType, start_date: todayStr, reason: explanationReason.trim() });
@@ -479,7 +546,7 @@ export default function CheckInPage() {
       setShowExplanationModal(false);
       setExplanationReason('');
     } catch (err) {
-      toast.error(err?.response?.data?.error || 'Lỗi tạo đơn giải trình');
+      toast.error(getNetworkErrorMessage(err, 'Lỗi tạo đơn giải trình'));
     }
   };
 
@@ -585,6 +652,97 @@ export default function CheckInPage() {
       </div>
 
       <div className="container" style={{ paddingTop: '16px' }}>
+        {!isOnline && (
+          <div
+            role="alert"
+            className="card animate-fade-in"
+            style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              background: 'var(--red-soft)',
+              border: '1px solid var(--red)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <WifiOff size={18} color="var(--red)" style={{ flexShrink: 0 }} />
+              <div style={{ fontSize: '12px', color: 'var(--red)', fontWeight: 700 }}>
+                Bạn đang mất kết nối mạng. Thao tác chấm công chỉ được xác nhận khi máy chủ phản hồi.
+              </div>
+            </div>
+          </div>
+        )}
+
+        {loadError && isOnline && (
+          <div
+            role="alert"
+            className="card animate-fade-in"
+            style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              background: 'var(--yellow-soft)',
+              border: '1px solid var(--yellow)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px', minWidth: 0 }}>
+              <AlertTriangle size={18} color="var(--yellow)" style={{ flexShrink: 0 }} />
+              <div style={{ fontSize: '12px', color: 'var(--text)', fontWeight: 600 }}>
+                {loadError}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => loadData({ force: true })}
+              disabled={loading}
+              className="btn btn--ghost"
+              style={{ padding: '4px 10px', fontSize: '11px', flexShrink: 0, borderColor: 'var(--yellow)', color: 'var(--yellow)' }}
+            >
+              <RefreshCw size={13} /> {loading ? 'Đang thử...' : 'Thử lại'}
+            </button>
+          </div>
+        )}
+
+        {actionError && (
+          <div
+            role="alert"
+            className="card animate-fade-in"
+            style={{
+              marginBottom: '12px',
+              padding: '10px 14px',
+              background: 'var(--red-soft)',
+              border: '1px solid var(--red)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: '10px',
+            }}
+          >
+            <div style={{ fontSize: '12px', color: 'var(--red)', fontWeight: 600 }}>{actionError}</div>
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="btn btn--ghost"
+              style={{ padding: '2px 6px', fontSize: '11px', color: 'var(--red)', flexShrink: 0 }}
+              aria-label="Đóng cảnh báo"
+            >
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {loading && today && (
+          <div role="status" style={{ fontSize: '12px', color: 'var(--text-muted)', marginBottom: '10px' }}>
+            Đang đồng bộ trạng thái chấm công…
+          </div>
+        )}
+
         {/* Pinned Announcements */}
         {announcements.length > 0 && (
           <div className="card animate-fade-in" style={{ marginBottom: '12px', padding: '10px 12px', borderLeft: '4px solid var(--primary)', background: 'var(--primary-soft)' }}>
@@ -1040,11 +1198,19 @@ export default function CheckInPage() {
                   <div style={{ display: 'flex', gap: '8px', flexDirection: 'column' }}>
                     <button
                       onClick={() => handleCheckIn()}
-                      disabled={submitting || gpsLoading || !gpsPosition}
+                      disabled={submitting || gpsLoading || !gpsPosition || !isOnline}
                       className="btn btn--primary btn--full btn--lg"
-                      style={{ opacity: (!gpsPosition || gpsLoading) ? 0.6 : 1, padding: '14px', fontSize: '15px', fontWeight: 800 }}
+                      style={{ opacity: (!gpsPosition || gpsLoading || !isOnline) ? 0.6 : 1, padding: '14px', fontSize: '15px', fontWeight: 800 }}
                     >
-                      {gpsLoading ? '⏳ Đang lấy GPS...' : !gpsPosition ? '📍 Bắt buộc có GPS để chấm công' : submitting ? <span className="spinner" /> : `📍 BẮT ĐẦU CA (CHECK-IN ${shiftStart} - ${shiftEnd})`}
+                      {!isOnline
+                        ? '📡 Đang mất mạng — chưa thể chấm công'
+                        : gpsLoading
+                          ? '⏳ Đang lấy GPS...'
+                          : !gpsPosition
+                            ? '📍 Bắt buộc có GPS để chấm công'
+                            : submitting
+                              ? <span className="spinner" />
+                              : `📍 BẮT ĐẦU CA (CHECK-IN ${shiftStart} - ${shiftEnd})`}
                     </button>
                   </div>
 
@@ -1060,11 +1226,13 @@ export default function CheckInPage() {
                 <div className="card animate-fade-in" style={{ marginBottom: '16px' }}>
                   <button
                     onClick={handleCheckOut}
-                    disabled={submitting || !gpsPosition}
+                    disabled={submitting || !gpsPosition || !isOnline}
                     className="btn btn--full btn--lg"
-                    style={{ background: 'var(--red)', color: '#fff', border: 'none', opacity: !gpsPosition ? 0.6 : 1, padding: '14px', fontSize: '15px', fontWeight: 800 }}
+                    style={{ background: 'var(--red)', color: '#fff', border: 'none', opacity: (!gpsPosition || !isOnline) ? 0.6 : 1, padding: '14px', fontSize: '15px', fontWeight: 800 }}
                   >
-                    {submitting ? <span className="spinner" /> : isOvernightShiftActive ? (
+                    {!isOnline ? (
+                      '📡 Đang mất mạng — chưa thể check-out'
+                    ) : submitting ? <span className="spinner" /> : isOvernightShiftActive ? (
                       <><LogOut size={16} /> CHECK-OUT KẾT THÚC CA (TỪ NGÀY {activeShift?.date})</>
                     ) : (
                       <><LogOut size={16} /> CHECK-OUT KẾT THÚC CA</>

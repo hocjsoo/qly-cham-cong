@@ -101,12 +101,12 @@ async function runRequestHttpPipelineTests(assert) {
   const origReqFind = Request.find;
   const origReqCountDocuments = Request.countDocuments;
   const origReqCreate = Request.create;
+  const origReqUpdateOne = Request.updateOne;
   const origLockFindOne = TimesheetLock.findOne;
   const origLockFindOneAndUpdate = TimesheetLock.findOneAndUpdate;
   const origLockUpdateOne = TimesheetLock.updateOne;
   const origSettingFindOne = SystemSetting.findOne;
-  const origNotifCreate = Notification.create;
-  const origNotifInsertMany = Notification.insertMany;
+  const origNotifUpdateOne = Notification.collection.updateOne;
   const origMongooseStartSession = mongoose.startSession;
   const origReadyState = mongoose.connection ? mongoose.connection.readyState : 0;
   const origClient = mongoose.connection ? mongoose.connection.client : undefined;
@@ -167,12 +167,12 @@ async function runRequestHttpPipelineTests(assert) {
       return createChain(found, (sess) => { passedSessions.user = sess; });
     };
     User.find = () => createChain([mockAdmin, mockLeader, mockEmployee]);
-    Notification.create = async () => ({});
-    Notification.insertMany = async () => [];
+    Notification.collection.updateOne = async () => ({ acknowledged: true });
     SystemSetting.findOne = () => createChain({ work_start_time: '09:00', work_end_time: '18:30' }, (sess) => { passedSessions.setting = sess; });
     Request.findOne = () => createChain(null, (sess) => { passedSessions.request = sess; });
     Request.findById = () => createChain(null);
     Request.create = async (doc) => ({ _id: 'req_valid_01', ...doc });
+    Request.updateOne = async () => ({ acknowledged: true });
     TimesheetLock.findOne = () => createChain(null, (sess) => { passedSessions.lock = sess; });
     TimesheetLock.findOneAndUpdate = async (filter, update, opts) => {
       if (opts?.session) passedSessions.lock = opts.session;
@@ -742,12 +742,12 @@ async function runRequestHttpPipelineTests(assert) {
     Request.find = origReqFind;
     Request.countDocuments = origReqCountDocuments;
     Request.create = origReqCreate;
+    Request.updateOne = origReqUpdateOne;
     TimesheetLock.findOne = origLockFindOne;
     TimesheetLock.findOneAndUpdate = origLockFindOneAndUpdate;
     TimesheetLock.updateOne = origLockUpdateOne;
     SystemSetting.findOne = origSettingFindOne;
-    Notification.create = origNotifCreate;
-    Notification.insertMany = origNotifInsertMany;
+    Notification.collection.updateOne = origNotifUpdateOne;
     mongoose.startSession = origMongooseStartSession;
     if (mongoose.connection) {
       mongoose.connection.readyState = origReadyState;

@@ -6,6 +6,7 @@ const User = require('../models/User');
 const Notification = require('../models/Notification');
 const { logAction } = require('../utils/auditLogger');
 const { escapeRegex, asString } = require('../utils/inputGuards');
+const { monthRange, yearRange } = require('../utils/dateRange');
 const {
   isLeaderRole,
   getDepartmentIds,
@@ -48,10 +49,9 @@ const getExpenses = async (req, res) => {
 
     if (month && month !== 'all') {
       const targetYear = year || new Date().getFullYear();
-      const monthStr = String(month).padStart(2, '0');
-      requestedFilter.date = { $regex: `^${escapeRegex(targetYear)}-${escapeRegex(monthStr)}` };
+      requestedFilter.date = monthRange(targetYear, month);
     } else if (year && year !== 'all') {
-      requestedFilter.date = { $regex: `^${escapeRegex(year)}-` };
+      requestedFilter.date = yearRange(year);
     }
 
     if (search && search.trim()) {
@@ -155,10 +155,9 @@ const getExpenses = async (req, res) => {
       let summaryDateFilter = {};
       if (month && month !== 'all') {
         const targetYear = year || new Date().getFullYear();
-        const monthStr = String(month).padStart(2, '0');
-        summaryDateFilter.date = { $regex: `^${escapeRegex(targetYear)}-${escapeRegex(monthStr)}` };
+        summaryDateFilter.date = monthRange(targetYear, month);
       } else if (year && year !== 'all') {
-        summaryDateFilter.date = { $regex: `^${escapeRegex(year)}-` };
+        summaryDateFilter.date = yearRange(year);
       }
 
       if (user_id && user_id !== 'all') {

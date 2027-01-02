@@ -21,8 +21,15 @@ const LeaveBalance = require('../../src/models/LeaveBalance');
 const PayrollTimesheetEntry = require('../../src/models/PayrollTimesheetEntry');
 const TimesheetLock = require('../../src/models/TimesheetLock');
 const SystemSetting = require('../../src/models/SystemSetting');
+const AttendanceAuditLog = require('../../src/models/AttendanceAuditLog');
+const Expense = require('../../src/models/Expense');
+const Holiday = require('../../src/models/Holiday');
+const Notification = require('../../src/models/Notification');
 
-const MODELS = [User, Attendance, Request, LeaveBalance, PayrollTimesheetEntry, TimesheetLock, SystemSetting];
+const MODELS = [
+  User, Attendance, Request, LeaveBalance, PayrollTimesheetEntry, TimesheetLock,
+  SystemSetting, AttendanceAuditLog, Expense, Holiday, Notification,
+];
 
 let replSet = null;
 

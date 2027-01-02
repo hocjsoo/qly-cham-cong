@@ -38,7 +38,9 @@ const {
   healUnclosedShiftForCheckin,
 } = require('../services/autoHealService');
 const { withTimesheetTransaction } = require('../services/requestWorkflowService');
+const { readAttendanceSettings } = require('../services/attendanceSettingsCache');
 const { asString } = require('../utils/inputGuards');
+const { monthRange, yearRange } = require('../utils/dateRange');
 
 // Helper tính khoảng cách GPS (Haversine)
 function getDistanceMeters(lat1, lon1, lat2, lon2) {
@@ -103,12 +105,6 @@ const checkIn = async (req, res) => {
     const dateStr = now.toLocaleDateString('en-CA', { timeZone: 'Asia/Ho_Chi_Minh' });
     const [dYear, dMonth] = dateStr.split('-').map(Number);
 
-    let settingsQuery = SystemSetting.findOne({ key: 'global' });
-    if (settingsQuery && typeof settingsQuery.select === 'function') {
-      settingsQuery = settingsQuery.select('work_start_time work_end_time minor_late_mins medium_late_mins work_hours_per_day default_gps_radius_meters');
-    }
-    if (settingsQuery && typeof settingsQuery.lean === 'function') settingsQuery = settingsQuery.lean();
-
     let holidayQuery = Holiday.findOne({
       $or: [
         { date: dateStr },
@@ -129,10 +125,22 @@ const checkIn = async (req, res) => {
     if (lockQuery && typeof lockQuery.select === 'function') lockQuery = lockQuery.select('user_id');
     if (lockQuery && typeof lockQuery.lean === 'function') lockQuery = lockQuery.lean();
 
-    const [settingsResult, activeHoliday, activeLock] = await Promise.all([
-      settingsQuery,
+    // Chặn check-in ca mới nếu đang có ca làm việc chưa checkout từ hôm trước trong vòng 48h
+    let openEarlierShiftQuery = Attendance.findOne({
+      user_id: userId,
+      date: { $lt: dateStr },
+      check_out_time: null,
+      check_in_time: { $gte: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
+    });
+    if (openEarlierShiftQuery && typeof openEarlierShiftQuery.sort === 'function') {
+      openEarlierShiftQuery = openEarlierShiftQuery.sort({ date: -1 });
+    }
+
+    const [settingsResult, activeHoliday, activeLock, earlierShift] = await Promise.all([
+      readAttendanceSettings(),
       holidayQuery,
       lockQuery,
+      openEarlierShiftQuery,
     ]);
 
     const settings = settingsResult || {
@@ -151,17 +159,7 @@ const checkIn = async (req, res) => {
       });
     }
 
-    // Chặn check-in ca mới nếu đang có ca làm việc chưa checkout từ hôm trước trong vòng 48h
-    let openEarlierShiftQuery = Attendance.findOne({
-      user_id: userId,
-      date: { $lt: dateStr },
-      check_out_time: null,
-      check_in_time: { $gte: new Date(now.getTime() - 48 * 60 * 60 * 1000) },
-    });
-    if (openEarlierShiftQuery && typeof openEarlierShiftQuery.sort === 'function') {
-      openEarlierShiftQuery = openEarlierShiftQuery.sort({ date: -1 });
-    }
-    let openEarlierShift = await openEarlierShiftQuery;
+    let openEarlierShift = earlierShift;
 
     // Tự sửa dữ liệu cũ: ca ngày trước đã được Admin duyệt nhưng phiên bản cũ
     // chưa ghi checkout sẽ được khép trước khi xét điều kiện chặn check-in mới.
@@ -584,12 +582,6 @@ const checkOut = async (req, res) => {
     if (lockQuery && typeof lockQuery.select === 'function') lockQuery = lockQuery.select('user_id');
     if (lockQuery && typeof lockQuery.lean === 'function') lockQuery = lockQuery.lean();
 
-    let settingsQuery = SystemSetting.findOne({ key: 'global' });
-    if (settingsQuery && typeof settingsQuery.select === 'function') {
-      settingsQuery = settingsQuery.select('work_start_time work_end_time ot_start_time work_hours_per_day lunch_break_start lunch_break_end');
-    }
-    if (settingsQuery && typeof settingsQuery.lean === 'function') settingsQuery = settingsQuery.lean();
-
     let holidayQuery = Holiday.findOne({
       $or: [
         { date: shiftDate },
@@ -599,10 +591,11 @@ const checkOut = async (req, res) => {
     if (holidayQuery && typeof holidayQuery.select === 'function') holidayQuery = holidayQuery.select('work_multiplier');
     if (holidayQuery && typeof holidayQuery.lean === 'function') holidayQuery = holidayQuery.lean();
 
-    const [activeLock, settings, activeHoliday] = await Promise.all([
+    const [activeLock, settings, activeHoliday, officeResults] = await Promise.all([
       lockQuery,
-      settingsQuery,
+      readAttendanceSettings(),
       holidayQuery,
+      OfficeLocation.find({ is_active: { $ne: false } }),
     ]);
 
     if (activeLock) {
@@ -632,7 +625,7 @@ const checkOut = async (req, res) => {
     // Kiểm tra khoảng cách với các văn phòng hoạt động khi Check-out
     let distanceMeters = null;
     let outsideOfficeRadius = false;
-    let activeOffices = await OfficeLocation.find({ is_active: { $ne: false } });
+    let activeOffices = officeResults;
     if (!activeOffices || activeOffices.length === 0) {
       activeOffices = await OfficeLocation.find();
     }
@@ -809,7 +802,7 @@ const getHistory = async (req, res) => {
     if (mode === 'year') {
       const yearlyRecords = await Attendance.find({
         ...userQueryFilter,
-        date: { $regex: `^${y}-` }
+        date: yearRange(y)
       })
         .select('-selfie_url')
         .populate('user_id', 'full_name employee_code avatar_url email')
@@ -840,7 +833,7 @@ const getHistory = async (req, res) => {
     const monthStr = `${y}-${String(m).padStart(2, '0')}`;
     const records = await Attendance.find({
       ...userQueryFilter,
-      date: { $regex: `^${monthStr}` }
+      date: monthRange(y, m)
     })
       .select('-selfie_url')
       .populate('user_id', 'full_name employee_code avatar_url email')
@@ -1777,11 +1770,14 @@ const getFlaggedAttendance = async (req, res) => {
         { is_flagged: true, verification_status: { $nin: ['approved', 'rejected'] } },
       ],
     };
-    const photoCondition = { selfie_url: { $exists: true, $nin: [null, '', 'null', 'undefined'] } };
+    const emptySelfies = [null, '', 'null', 'undefined'];
+    const deviceReasons = ['DEVICE_UNTRUSTED', 'MULTI_ACCOUNT_SAME_DEVICE'];
+    const devicePattern = /thiết bị|device/i;
+    const photoCondition = { selfie_url: { $exists: true, $nin: emptySelfies } };
     const deviceCondition = {
       $or: [
-        { flag_reasons: { $in: ['DEVICE_UNTRUSTED', 'MULTI_ACCOUNT_SAME_DEVICE'] } },
-        { flag_reason: { $regex: /thiết bị|device/i } },
+        { flag_reasons: { $in: deviceReasons } },
+        { flag_reason: { $regex: devicePattern } },
       ],
     };
     // Normal attendance and leave rows are not verification cases.
@@ -1794,7 +1790,6 @@ const getFlaggedAttendance = async (req, res) => {
         ...deviceCondition.$or,
       ],
     };
-    const scopedFilter = (condition) => ({ $and: [allForensicFilter, condition] });
     const tabConditions = {
       pending: pendingCondition,
       approved: { verification_status: 'approved' },
@@ -1843,25 +1838,55 @@ const getFlaggedAttendance = async (req, res) => {
       list = await listQuery;
     }
 
-    const [totalCount, pendingCount, approvedCount, rejectedCount, photoCount, deviceCount] = await Promise.all([
-      Attendance.countDocuments(allForensicFilter),
-      Attendance.countDocuments(scopedFilter(pendingCondition)),
-      Attendance.countDocuments(scopedFilter(tabConditions.approved)),
-      Attendance.countDocuments(scopedFilter(tabConditions.rejected)),
-      Attendance.countDocuments(scopedFilter(photoCondition)),
-      Attendance.countDocuments(scopedFilter(deviceCondition)),
+    const sumWhen = (condition) => ({ $sum: { $cond: [condition, 1, 0] } });
+    const [counts] = await Attendance.aggregate([
+      { $match: allForensicFilter },
+      {
+        $group: {
+          _id: null,
+          total: { $sum: 1 },
+          pending: sumWhen({
+            $or: [
+              { $eq: ['$verification_status', 'pending_review'] },
+              {
+                $and: [
+                  { $eq: ['$is_flagged', true] },
+                  { $not: [{ $in: [{ $ifNull: ['$verification_status', null] }, ['approved', 'rejected']] }] },
+                ],
+              },
+            ],
+          }),
+          approved: sumWhen({ $eq: ['$verification_status', 'approved'] }),
+          rejected: sumWhen({ $eq: ['$verification_status', 'rejected'] }),
+          with_photo: sumWhen({ $not: [{ $in: [{ $ifNull: ['$selfie_url', null] }, emptySelfies] }] }),
+          with_device: sumWhen({
+            $or: [
+              {
+                $gt: [
+                  { $size: { $setIntersection: [
+                    { $cond: [{ $isArray: '$flag_reasons' }, '$flag_reasons', ['$flag_reasons']] },
+                    deviceReasons,
+                  ] } },
+                  0,
+                ],
+              },
+              {
+                $cond: [
+                  { $eq: [{ $type: '$flag_reason' }, 'string'] },
+                  { $regexMatch: { input: '$flag_reason', regex: devicePattern.source, options: devicePattern.flags } },
+                  false,
+                ],
+              },
+            ],
+          }),
+        },
+      },
+      { $project: { _id: 0 } },
     ]);
 
     res.json({
       flagged: list,
-      counts: {
-        total: totalCount,
-        pending: pendingCount,
-        approved: approvedCount,
-        rejected: rejectedCount,
-        with_photo: photoCount,
-        with_device: deviceCount,
-      }
+      counts: counts || { total: 0, pending: 0, approved: 0, rejected: 0, with_photo: 0, with_device: 0 },
     });
   } catch (error) {
     console.error('GetFlaggedAttendance error:', error);
