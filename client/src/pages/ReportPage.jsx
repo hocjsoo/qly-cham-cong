@@ -63,6 +63,7 @@ const SUMMARY_TABLE_COLUMNS = [
 ];
 const SUMMARY_COLUMNS_STORAGE_KEY = 'qlcc.report.hiddenSummaryColumns.v1';
 const AUTO_HIDE_EMPTY_SUMMARY_KEY = 'qlcc.report.autoHideEmptySummary.v1';
+const FORCE_SHOWN_SUMMARY_COLUMNS_KEY = 'qlcc.report.forceShownSummaryColumns.v1';
 
 // Confirm Dialog Component
 function ConfirmDialog({ title, message, confirmLabel = 'Xác nhận', danger = true, onConfirm, onCancel }) {
@@ -160,6 +161,17 @@ export default function ReportPage() {
       return true;
     }
   });
+  const [forceShownSummaryColumns, setForceShownSummaryColumns] = useState(() => {
+    try {
+      if (typeof window === 'undefined') return [];
+      const stored = JSON.parse(window.localStorage.getItem(FORCE_SHOWN_SUMMARY_COLUMNS_KEY) || '[]');
+      return Array.isArray(stored)
+        ? stored.filter(key => SUMMARY_TABLE_COLUMNS.some(col => col.key === key))
+        : [];
+    } catch {
+      return [];
+    }
+  });
   const [showSummaryColumnMenu, setShowSummaryColumnMenu] = useState(false);
   const [expandedStaffIds, setExpandedStaffIds] = useState(new Set());
   const [mobileWeekIndex, setMobileWeekIndex] = useState(() => {
@@ -180,6 +192,13 @@ export default function ReportPage() {
       /* localStorage bị chặn: vẫn dùng trạng thái trong phiên */
     }
   }, [autoHideEmptySummary]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(FORCE_SHOWN_SUMMARY_COLUMNS_KEY, JSON.stringify(forceShownSummaryColumns));
+    } catch {
+      /* localStorage bị chặn: vẫn dùng trạng thái trong phiên */
+    }
+  }, [forceShownSummaryColumns]);
 
   // Data states
   const [report, setReport] = useState(null);
@@ -1251,7 +1270,7 @@ export default function ReportPage() {
               const visibleSummaryColumns = showSummaryColumns
                 ? SUMMARY_TABLE_COLUMNS.filter(col => {
                     if (hiddenSummaryColumns.includes(col.key)) return false;
-                    if (autoHideEmptySummary && !summaryColumnHasValue(col.key)) return false;
+                    if (autoHideEmptySummary && !summaryColumnHasValue(col.key) && !forceShownSummaryColumns.includes(col.key)) return false;
                     return true;
                   })
                 : [];
@@ -1788,36 +1807,57 @@ export default function ReportPage() {
                                     <input
                                       type="checkbox"
                                       checked={autoHideEmptySummary}
-                                      onChange={event => setAutoHideEmptySummary(event.target.checked)}
+                                      onChange={event => {
+                                        const checked = event.target.checked;
+                                        setAutoHideEmptySummary(checked);
+                                        // Bật lại tự ẩn thì bỏ mọi ngoại lệ đã tick thủ công để cột trống ẩn đúng nghĩa.
+                                        if (checked) setForceShownSummaryColumns([]);
+                                      }}
                                     />
                                     Tự ẩn cột chưa dùng (toàn số 0)
                                   </label>
                                   <div style={{ padding: '6px 0 4px', fontSize: '10px', color: 'var(--text-muted)' }}>
                                     Bỏ tick để ẩn cột — giống ẩn cột trong Excel
                                   </div>
-                                  {SUMMARY_TABLE_COLUMNS.map(col => (
-                                    <label key={col.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '3px 2px', fontSize: '11px', cursor: 'pointer', color: 'var(--text)' }}>
-                                      <input
-                                        type="checkbox"
-                                        checked={!hiddenSummaryColumns.includes(col.key)}
-                                        onChange={event => {
-                                          const checked = event.target.checked;
-                                          setHiddenSummaryColumns(prev => checked
-                                            ? prev.filter(key => key !== col.key)
-                                            : (prev.includes(col.key) ? prev : [...prev, col.key]));
-                                        }}
-                                      />
-                                      <span style={{ fontWeight: 700, minWidth: '88px' }}>{col.label}</span>
-                                      <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
-                                        {summaryColumnHasValue(col.key) ? '' : 'chưa dùng'}
-                                      </span>
-                                    </label>
-                                  ))}
+                                  {SUMMARY_TABLE_COLUMNS.map(col => {
+                                    const hasValue = summaryColumnHasValue(col.key);
+                                    const isColumnVisible = !hiddenSummaryColumns.includes(col.key)
+                                      && (!autoHideEmptySummary || hasValue || forceShownSummaryColumns.includes(col.key));
+                                    return (
+                                      <label key={col.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '3px 2px', fontSize: '11px', cursor: 'pointer', color: 'var(--text)' }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={isColumnVisible}
+                                          onChange={event => {
+                                            const checked = event.target.checked;
+                                            if (checked) {
+                                              setHiddenSummaryColumns(prev => prev.filter(key => key !== col.key));
+                                              setForceShownSummaryColumns(prev => {
+                                                if (!autoHideEmptySummary || hasValue) return prev.filter(key => key !== col.key);
+                                                return prev.includes(col.key) ? prev : [...prev, col.key];
+                                              });
+                                            } else {
+                                              setHiddenSummaryColumns(prev => prev.includes(col.key) ? prev : [...prev, col.key]);
+                                              setForceShownSummaryColumns(prev => prev.filter(key => key !== col.key));
+                                            }
+                                          }}
+                                        />
+                                        <span style={{ fontWeight: 700, minWidth: '88px' }}>{col.label}</span>
+                                        <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
+                                          {hasValue ? '' : 'chưa dùng'}
+                                        </span>
+                                      </label>
+                                    );
+                                  })}
                                   <div style={{ display: 'flex', gap: '6px', marginTop: '8px', borderTop: '1px solid var(--border)', paddingTop: '8px' }}>
                                     <button
                                       type="button"
                                       className="btn btn--secondary"
-                                      onClick={() => setHiddenSummaryColumns([])}
+                                      onClick={() => {
+                                        setHiddenSummaryColumns([]);
+                                        setAutoHideEmptySummary(false);
+                                        setForceShownSummaryColumns([]);
+                                      }}
                                       style={{ fontSize: '10px', padding: '4px 8px', minHeight: '26px' }}
                                     >
                                       Hiện tất cả
