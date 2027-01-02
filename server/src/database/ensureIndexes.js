@@ -27,9 +27,12 @@ async function main() {
 
   for (const Model of MODELS) {
     // createIndexes() chỉ thêm index còn thiếu; MongoDB 4.2+ xây dựng online trên Atlas.
-    const created = await Model.createIndexes();
+    // Mongoose 9 trả undefined nên so sánh danh sách index trước/sau để báo index mới.
+    const before = new Set((await Model.collection.indexes()).map((index) => index.name));
+    await Model.createIndexes();
     const existing = await Model.collection.indexes();
-    console.log(`✅ ${Model.modelName}: ${existing.length} index (${created.join(', ') || 'đã đầy đủ'})`);
+    const added = existing.map((index) => index.name).filter((name) => !before.has(name));
+    console.log(`✅ ${Model.modelName}: ${existing.length} index${added.length ? ` (mới: ${added.join(', ')})` : ' (đã đầy đủ)'}`);
   }
 
   console.log('🎉 Hoàn tất đảm bảo index — không có index nào bị xóa.');
