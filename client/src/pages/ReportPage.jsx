@@ -40,6 +40,30 @@ const formatHolidayWorkSymbol = value => {
 const resolveTimesheetSymbol = day => formatHolidayWorkSymbol(day?.work_units) || day?.symbol || '';
 const isHolidayWorkSymbol = symbol => HOLIDAY_WORK_SYMBOLS.has(String(symbol || ''));
 
+// Cột tổng hợp của bảng công: người dùng có thể ẩn/hiện từng cột (giống ẩn cột trong Excel)
+// và bật chế độ tự ẩn cột chưa dùng (mọi giá trị trong các dòng đang hiển thị đều bằng 0).
+const SUMMARY_TABLE_COLUMNS = [
+  { key: 'nlv_office', label: 'VP', title: 'Công tại văn phòng', color: '#10b981', format: 'units' },
+  { key: 'ct_domestic', label: 'CT1', title: 'Công tác trong nước', color: '#3b82f6', format: 'units' },
+  { key: 'ct_foreign', label: 'CT2', title: 'Công tác nước ngoài', color: '#8b5cf6', format: 'units' },
+  { key: 'wfh', label: 'WFH', title: 'Làm việc tại nhà', color: '#06b6d4', format: 'units' },
+  { key: 'annual_leave', label: 'P', title: 'Nghỉ phép', color: '#8b5cf6', format: 'units' },
+  { key: 'sick_leave', label: 'O', title: 'Nghỉ ốm', color: '#ef4444', format: 'units' },
+  { key: 'unpaid_leave', label: 'KL', title: 'Nghỉ không lương', color: '#64748b', format: 'units' },
+  { key: 'special_leave', label: 'VR', title: 'Nghỉ Hỷ/Tang/Việc riêng', color: '#ec4899', format: 'units' },
+  { key: 'maternity_leave', label: 'TS', title: 'Thai sản/Khám thai/Dưỡng sức', color: '#f472b6', format: 'units' },
+  { key: 'compensatory_leave', label: 'NB', title: 'Đổi ca/Nghỉ bù', color: '#14b8a6', format: 'units' },
+  { key: 'other_leave', label: 'K', title: 'Nghỉ khác', color: '#94a3b8', format: 'units' },
+  { key: 'total_ot_hours', label: 'OT', title: 'Tổng số giờ tăng ca OT', color: '#6366f1', format: 'units' },
+  { key: 'ot_weekday_hours', label: 'OT ngày thường', title: 'Tổng giờ OT ngày thường', color: '#6366f1', format: 'hours' },
+  { key: 'sunday_hours', label: 'Làm CN', title: 'Giờ làm Chủ Nhật', color: '#ef4444', format: 'hours' },
+  { key: 'night_hours', label: 'LV ban đêm', title: 'Giờ làm ban đêm', color: '#0ea5e9', format: 'hours' },
+  { key: 'holiday_hours', label: 'Làm ngày lễ', title: 'Giờ làm ngày lễ', color: '#db2777', format: 'hours' },
+  { key: 'total_worked_hours', label: 'Tổng giờ', title: 'Tổng giờ làm thực tế (đã trừ nghỉ trưa; ngày Admin nhập tay tính theo giờ đã nhập)', color: '#0ea5e9', format: 'units' },
+];
+const SUMMARY_COLUMNS_STORAGE_KEY = 'qlcc.report.hiddenSummaryColumns.v1';
+const AUTO_HIDE_EMPTY_SUMMARY_KEY = 'qlcc.report.autoHideEmptySummary.v1';
+
 // Confirm Dialog Component
 function ConfirmDialog({ title, message, confirmLabel = 'Xác nhận', danger = true, onConfirm, onCancel }) {
   const dialogRef = useRef(null);
@@ -117,11 +141,45 @@ export default function ReportPage() {
   // Responsive View Mode: 'cards' (Mặc định trên mobile) hoặc 'table' (Bảng ngang 31 ngày)
   const [viewMode, setViewMode] = useState(() => (typeof window !== 'undefined' && window.innerWidth < 768 ? 'cards' : 'table'));
   const [tableDisplayMode, setTableDisplayMode] = useState('days'); // 'days' | 'summary' | 'full'
+  const [hiddenSummaryColumns, setHiddenSummaryColumns] = useState(() => {
+    try {
+      if (typeof window === 'undefined') return [];
+      const stored = JSON.parse(window.localStorage.getItem(SUMMARY_COLUMNS_STORAGE_KEY) || '[]');
+      return Array.isArray(stored)
+        ? stored.filter(key => SUMMARY_TABLE_COLUMNS.some(col => col.key === key))
+        : [];
+    } catch {
+      return [];
+    }
+  });
+  const [autoHideEmptySummary, setAutoHideEmptySummary] = useState(() => {
+    try {
+      if (typeof window === 'undefined') return true;
+      return window.localStorage.getItem(AUTO_HIDE_EMPTY_SUMMARY_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [showSummaryColumnMenu, setShowSummaryColumnMenu] = useState(false);
   const [expandedStaffIds, setExpandedStaffIds] = useState(new Set());
   const [mobileWeekIndex, setMobileWeekIndex] = useState(() => {
     const firstDayOffset = (new Date(now.getFullYear(), now.getMonth(), 1).getDay() + 6) % 7;
     return Math.floor((firstDayOffset + now.getDate() - 1) / 7);
   });
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SUMMARY_COLUMNS_STORAGE_KEY, JSON.stringify(hiddenSummaryColumns));
+    } catch {
+      /* localStorage bị chặn: vẫn dùng trạng thái trong phiên */
+    }
+  }, [hiddenSummaryColumns]);
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(AUTO_HIDE_EMPTY_SUMMARY_KEY, autoHideEmptySummary ? '1' : '0');
+    } catch {
+      /* localStorage bị chặn: vẫn dùng trạng thái trong phiên */
+    }
+  }, [autoHideEmptySummary]);
 
   // Data states
   const [report, setReport] = useState(null);
@@ -1188,6 +1246,15 @@ export default function ReportPage() {
 
               const showSummaryColumns = tableDisplayMode !== 'days';
               const showDayColumns = tableDisplayMode !== 'summary';
+              const summaryColumnHasValue = key =>
+                displayedStaffRows.some(row => Number(row?.[key] ?? 0) !== 0);
+              const visibleSummaryColumns = showSummaryColumns
+                ? SUMMARY_TABLE_COLUMNS.filter(col => {
+                    if (hiddenSummaryColumns.includes(col.key)) return false;
+                    if (autoHideEmptySummary && !summaryColumnHasValue(col.key)) return false;
+                    return true;
+                  })
+                : [];
               const weekdaySlot = { T2: 0, T3: 1, T4: 2, T5: 3, T6: 4, T7: 5, CN: 6 };
               const mobileWeeks = [];
               let currentWeek = Array(7).fill(null);
@@ -1691,6 +1758,83 @@ export default function ReportPage() {
                           })()}
                         </div>
                         <div style={{ display: 'flex', gap: '8px', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end' }}>
+                          {showSummaryColumns && (
+                            <div style={{ position: 'relative' }}>
+                              <button
+                                type="button"
+                                className="btn btn--secondary"
+                                onClick={() => setShowSummaryColumnMenu(prev => !prev)}
+                                aria-expanded={showSummaryColumnMenu}
+                                aria-controls="report-column-menu"
+                                title="Ẩn/hiện các cột tổng hợp của bảng công"
+                                style={{ minHeight: '30px', padding: '4px 10px', fontSize: '10px', fontWeight: 800 }}
+                              >
+                                ⚙ Cột hiển thị ({visibleSummaryColumns.length}/{SUMMARY_TABLE_COLUMNS.length})
+                              </button>
+                              {showSummaryColumnMenu && (
+                                <div
+                                  id="report-column-menu"
+                                  role="group"
+                                  aria-label="Ẩn hiện cột bảng tổng hợp"
+                                  onKeyDown={event => { if (event.key === 'Escape') setShowSummaryColumnMenu(false); }}
+                                  style={{
+                                    position: 'absolute', right: 0, top: 'calc(100% + 6px)', zIndex: 50,
+                                    minWidth: '240px', maxHeight: '340px', overflowY: 'auto',
+                                    background: 'var(--bg-card)', border: '1px solid var(--border)', borderRadius: '10px',
+                                    boxShadow: '0 12px 32px rgba(0, 0, 0, 0.25)', padding: '10px', textAlign: 'left',
+                                  }}
+                                >
+                                  <label style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '4px 2px 8px', borderBottom: '1px solid var(--border)', fontSize: '11px', fontWeight: 700, cursor: 'pointer' }}>
+                                    <input
+                                      type="checkbox"
+                                      checked={autoHideEmptySummary}
+                                      onChange={event => setAutoHideEmptySummary(event.target.checked)}
+                                    />
+                                    Tự ẩn cột chưa dùng (toàn số 0)
+                                  </label>
+                                  <div style={{ padding: '6px 0 4px', fontSize: '10px', color: 'var(--text-muted)' }}>
+                                    Bỏ tick để ẩn cột — giống ẩn cột trong Excel
+                                  </div>
+                                  {SUMMARY_TABLE_COLUMNS.map(col => (
+                                    <label key={col.key} style={{ display: 'flex', alignItems: 'center', gap: '8px', padding: '3px 2px', fontSize: '11px', cursor: 'pointer', color: 'var(--text)' }}>
+                                      <input
+                                        type="checkbox"
+                                        checked={!hiddenSummaryColumns.includes(col.key)}
+                                        onChange={event => {
+                                          const checked = event.target.checked;
+                                          setHiddenSummaryColumns(prev => checked
+                                            ? prev.filter(key => key !== col.key)
+                                            : (prev.includes(col.key) ? prev : [...prev, col.key]));
+                                        }}
+                                      />
+                                      <span style={{ fontWeight: 700, minWidth: '88px' }}>{col.label}</span>
+                                      <span style={{ color: 'var(--text-muted)', fontSize: '10px' }}>
+                                        {summaryColumnHasValue(col.key) ? '' : 'chưa dùng'}
+                                      </span>
+                                    </label>
+                                  ))}
+                                  <div style={{ display: 'flex', gap: '6px', marginTop: '8px', borderTop: '1px solid var(--border)', paddingTop: '8px' }}>
+                                    <button
+                                      type="button"
+                                      className="btn btn--secondary"
+                                      onClick={() => setHiddenSummaryColumns([])}
+                                      style={{ fontSize: '10px', padding: '4px 8px', minHeight: '26px' }}
+                                    >
+                                      Hiện tất cả
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn btn--primary"
+                                      onClick={() => setShowSummaryColumnMenu(false)}
+                                      style={{ fontSize: '10px', padding: '4px 8px', minHeight: '26px' }}
+                                    >
+                                      Xong
+                                    </button>
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          )}
                           <div style={{ display: 'inline-flex', gap: '2px', padding: '3px', border: '1px solid var(--border)', borderRadius: '9px', background: 'var(--bg-card)' }} aria-label="Chế độ hiển thị bảng công">
                             {[
                               ['days', 'Ngày công'],
@@ -1739,25 +1883,20 @@ export default function ReportPage() {
                             <th style={{ padding: '6px 8px', minWidth: '75px', borderBottom: '1px solid var(--border)', color: 'var(--text-secondary)' }}>CHỨC VỤ</th>
 
                             {/* Summary Columns Header */}
-                            {showSummaryColumns && <>
-                              <th title="Công tại văn phòng">VP</th>
-                              <th title="Công tác trong nước">CT1</th>
-                              <th title="Công tác nước ngoài">CT2</th>
-                              <th title="Làm việc tại nhà">WFH</th>
-                              <th title="Nghỉ phép">P</th>
-                              <th title="Nghỉ ốm">O</th>
-                              <th title="Nghỉ không lương">KL</th>
-                              <th title="Nghỉ Hỷ/Tang/Việc riêng">VR</th>
-                              <th title="Thai sản/Khám thai/Dưỡng sức">TS</th>
-                              <th title="Đổi ca/Nghỉ bù">NB</th>
-                              <th title="Nghỉ khác">K</th>
-                              <th className="timesheet-eval-col-ot" title="Tổng số giờ tăng ca OT" style={{ borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.12)", color: "#6366f1", fontWeight: 800 }}>OT</th>
-                              <th title="Tổng giờ OT ngày thường">OT ngày thường</th>
-                              <th title="Giờ làm Chủ Nhật">Làm CN</th>
-                              <th title="Giờ làm ban đêm">LV ban đêm</th>
-                              <th title="Giờ làm ngày lễ">Làm ngày lễ</th>
-                              <th title="Tổng giờ làm thực tế (đã trừ nghỉ trưa; ngày Admin nhập tay tính theo giờ đã nhập)">Tổng giờ</th>
-                            </>}
+                            {showSummaryColumns && visibleSummaryColumns.map(col => (
+                              <th
+                                key={col.key}
+                                title={col.title}
+                                style={col.key === 'total_ot_hours' ? {
+                                  borderLeft: '2px solid var(--border)',
+                                  background: 'rgba(99, 102, 241, 0.12)',
+                                  color: '#6366f1',
+                                  fontWeight: 800,
+                                } : undefined}
+                              >
+                                {col.label}
+                              </th>
+                            ))}
 
                             {/* Day and weekday in one compact header, matching preview */}
                             {showDayColumns && matrixData.header_days.map(hd => {
@@ -1815,31 +1954,33 @@ export default function ReportPage() {
                               <td style={{ padding: '5px 6px', color: 'var(--text-secondary)', fontSize: '11px' }}>{r.role_label}</td>
 
                               {/* Summary Column Values */}
-                              {showSummaryColumns && <>
-                                <td style={{ padding: '4px 3px', borderLeft: '1px solid var(--border-muted)' }}>{renderSummaryVal(r.nlv_office, '#10b981')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.ct_domestic, '#3b82f6')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.ct_foreign, '#8b5cf6')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.wfh, '#06b6d4')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.annual_leave, '#8b5cf6')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.sick_leave, '#ef4444')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.unpaid_leave, '#64748b')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.special_leave || 0, '#ec4899')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.maternity_leave || 0, '#f472b6')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.compensatory_leave || 0, '#14b8a6')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.other_leave, '#94a3b8')}</td>
-                                <td style={{ padding: "4px 3px", borderLeft: "2px solid var(--border)", background: r.total_ot_hours > 0 ? "rgba(99, 102, 241, 0.1)" : "transparent" }}>
-                                  {r.total_ot_hours > 0 ? (
-                                    <span style={{ color: "#6366f1", fontWeight: 800, background: "rgba(99, 102, 241, 0.16)", padding: "2px 6px", borderRadius: "5px", fontSize: "11px" }}>
-                                      {r.total_ot_hours}h
-                                    </span>
-                                  ) : <span style={{ opacity: 0.18 }}>—</span>}
-                                </td>
-                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.ot_weekday_hours, '#6366f1')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.sunday_hours, '#ef4444')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.night_hours, '#0ea5e9')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderHoursVal(r.holiday_hours, '#db2777')}</td>
-                                <td style={{ padding: '4px 3px' }}>{renderSummaryVal(r.total_worked_hours, '#0ea5e9')}</td>
-                              </>}
+                              {showSummaryColumns && visibleSummaryColumns.map((col, colIndex) => {
+                                const value = r[col.key];
+                                const isOtColumn = col.key === 'total_ot_hours';
+                                return (
+                                  <td
+                                    key={col.key}
+                                    style={{
+                                      padding: '4px 3px',
+                                      ...(colIndex === 0 ? { borderLeft: '1px solid var(--border-muted)' } : {}),
+                                      ...(isOtColumn ? {
+                                        borderLeft: '2px solid var(--border)',
+                                        background: Number(r.total_ot_hours) > 0 ? 'rgba(99, 102, 241, 0.1)' : 'transparent',
+                                      } : {}),
+                                    }}
+                                  >
+                                    {isOtColumn ? (
+                                      Number(value) > 0 ? (
+                                        <span style={{ color: '#6366f1', fontWeight: 800, background: 'rgba(99, 102, 241, 0.16)', padding: '2px 6px', borderRadius: '5px', fontSize: '11px' }}>
+                                          {value}h
+                                        </span>
+                                      ) : <span style={{ opacity: 0.18 }}>—</span>
+                                    ) : col.format === 'hours'
+                                      ? renderHoursVal(value, col.color)
+                                      : renderSummaryVal(value, col.color)}
+                                  </td>
+                                );
+                              })}
 
                               {/* Day Cell Symbols */}
                               {showDayColumns && r.days.map((d, dayIdx) => {
@@ -1984,27 +2125,29 @@ export default function ReportPage() {
                             </td>
                             <td style={{ padding: '4px 4px', color: 'var(--text-muted)', opacity: 0.2 }}>—</td>
                             <td style={{ padding: '4px 4px', color: 'var(--text-muted)', opacity: 0.2 }}>—</td>
-                            {showSummaryColumns && <>
-                              <td style={{ padding: '4px 3px', borderLeft: '1px solid var(--border-muted)' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.nlv_office, 0), '#10b981')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.ct_domestic, 0), '#3b82f6')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.ct_foreign, 0), '#8b5cf6')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.wfh, 0), '#06b6d4')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.annual_leave, 0), '#8b5cf6')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.sick_leave, 0), '#ef4444')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.unpaid_leave, 0), '#64748b')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.special_leave || 0), 0), '#ec4899')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.maternity_leave || 0), 0), '#f472b6')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.compensatory_leave || 0), 0), '#14b8a6')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + r.other_leave, 0), '#94a3b8')}</td>
-                              <td style={{ padding: "4px 3px", borderLeft: "2px solid var(--border)", background: "rgba(99, 102, 241, 0.09)", color: "#6366f1", fontWeight: 800 }}>
-                                {renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.total_ot_hours || 0), 0), "#6366f1")}
-                              </td>
-                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.ot_weekday_hours) || 0), 0), '#6366f1')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.sunday_hours) || 0), 0), '#ef4444')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.night_hours) || 0), 0), '#0ea5e9')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderHoursVal(displayedStaffRows.reduce((s, r) => s + (Number(r.holiday_hours) || 0), 0), '#db2777')}</td>
-                              <td style={{ padding: '4px 3px' }}>{renderSummaryVal(displayedStaffRows.reduce((s, r) => s + (r.total_worked_hours || 0), 0), '#0ea5e9')}</td>
-                            </>}
+                            {showSummaryColumns && visibleSummaryColumns.map((col, colIndex) => {
+                              const isOtColumn = col.key === 'total_ot_hours';
+                              const total = displayedStaffRows.reduce((sum, row) => sum + (Number(row[col.key]) || 0), 0);
+                              return (
+                                <td
+                                  key={col.key}
+                                  style={{
+                                    padding: '4px 3px',
+                                    ...(colIndex === 0 ? { borderLeft: '1px solid var(--border-muted)' } : {}),
+                                    ...(isOtColumn ? {
+                                      borderLeft: '2px solid var(--border)',
+                                      background: 'rgba(99, 102, 241, 0.09)',
+                                      color: '#6366f1',
+                                      fontWeight: 800,
+                                    } : {}),
+                                  }}
+                                >
+                                  {col.format === 'hours'
+                                    ? renderHoursVal(total, col.color)
+                                    : renderSummaryVal(total, col.color)}
+                                </td>
+                              );
+                            })}
                             {showDayColumns && matrixData.header_days.map(hd => (
                               <td key={hd.day} className="timesheet-day-cell" style={{ padding: '6px 7px', minWidth: '42px', width: '42px', fontSize: '9px', color: 'var(--text-muted)', opacity: 0.2 }}>{hd.isSunday || hd.weekday === 'CN' ? '' : '—'}</td>
                             ))}
